@@ -24,7 +24,7 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
   const [editing, setEditing] = useState(false);
   const plan = planEffort(effectiveEffort(i, data.squads), i.quarter);
   const lanes = effortLanes(i, data.squads);
-  const any = i.effort.designSkipped || lanes.some((l) => estimateOf(i.effort, l.key) || evidenceOf(i.effortEvidence, l.key).length > 0);
+  const any = i.effort.designSkipped || i.effort.engineeringSkipped || lanes.some((l) => estimateOf(i.effort, l.key) || evidenceOf(i.effortEvidence, l.key).length > 0);
   const ownerName = (id: string | null) => (id ? data.people.find((p) => p.id === id)?.name : undefined);
 
   return (
@@ -52,7 +52,15 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
         />
       ) : (
         <>
-          {i.effort.designSkipped && <p className="mb-2 text-[13px] font-semibold text-muted">Não precisa de design.</p>}
+          {(i.effort.designSkipped || i.effort.engineeringSkipped) && (
+            <p className="mb-2 text-[13px] font-semibold text-muted">
+              {i.effort.designSkipped && i.effort.engineeringSkipped
+                ? "Não precisa de design nem de engenharia."
+                : i.effort.designSkipped
+                  ? "Não precisa de design."
+                  : "Não precisa de engenharia."}
+            </p>
+          )}
           <ul className="mt-1 flex flex-col gap-2.5">
             {lanes.map((lane) => {
               const estimate = estimateOf(i.effort, lane.key);

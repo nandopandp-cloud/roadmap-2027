@@ -1,7 +1,7 @@
 import "server-only";
 import type { z } from "zod";
 import type { Viewer } from "@/lib/auth/session";
-import { EFFORT_TRACK_LABEL, EMPTY_EFFORT, EMPTY_EVIDENCE, engineeringSquads, splitsEngineering, estimateKeys, estimateOf, FERNANDO_NAME, laneLabel, squadOfLane } from "@/lib/domain/effort";
+import { EFFORT_TRACK_LABEL, EMPTY_EFFORT, EMPTY_EVIDENCE, engineeringEvidence, engineeringSquads, splitsEngineering, estimateKeys, estimateOf, FERNANDO_NAME, laneLabel, squadOfLane } from "@/lib/domain/effort";
 import { canUseLane, effortTracksFor } from "@/lib/domain/effort-access";
 import { personForEmail } from "@/lib/domain/access";
 import { eligibleOwners, squadNamesOf, squadOwners } from "@/lib/domain/org";
@@ -399,10 +399,12 @@ export async function patchPlanning(id: string, data: unknown, viewer: Viewer): 
 export async function patchEffort(id: string, data: unknown, viewer: Viewer): Promise<Initiative> {
   const parsed = parse(initiativeEffortSchema, data);
   // Fernando Rodrigues responde pelo próprio esforço: sem campo de responsável; retirado = sem estimativa.
-  // Sem necessidade de design, a frente de Design fica sem estimativa.
+  // Sem necessidade de design (ou de engenharia), a frente fica sem estimativa.
   const received: InitiativeEffort = {
     ...parsed,
     design: parsed.designSkipped ? null : parsed.design,
+    engineering: parsed.engineeringSkipped ? null : parsed.engineering,
+    squads: parsed.engineeringSkipped ? {} : parsed.squads,
     fernando: parsed.fernandoEnabled && parsed.fernando ? { ...parsed.fernando, ownerId: null } : null,
   };
   return getRepository().transaction((db) => {
@@ -419,12 +421,16 @@ export async function patchEffort(id: string, data: unknown, viewer: Viewer): Pr
     const keys = [...new Set([...estimateKeys(before.effort), ...estimateKeys(effort)])];
     const blocked = keys.filter((k) => !canUseLane(k, allowed, isEditor) && !sameEstimate(estimateOf(before.effort, k), estimateOf(effort, k)));
     const designFlagBlocked = before.effort.designSkipped !== effort.designSkipped && !allowed.includes("design");
-    if (blocked.length || designFlagBlocked || (!isEditor && before.effort.fernandoEnabled !== effort.fernandoEnabled)) {
+    const engineeringFlagBlocked = before.effort.engineeringSkipped !== effort.engineeringSkipped && !allowed.includes("engineering");
+    if (blocked.length || designFlagBlocked || engineeringFlagBlocked || (!isEditor && before.effort.fernandoEnabled !== effort.fernandoEnabled)) {
       const own = allowed.map((t) => EFFORT_TRACK_LABEL[t]).join(" e ");
       throw new DomainError(403, `Seu perfil estima apenas o esforço de ${own}.`);
     }
     if (effort.designSkipped && before.effortEvidence.design.length) {
       throw new DomainError(400, "Remova os anexos da justificativa de Design antes de marcar que a iniciativa não precisa de design.");
+    }
+    if (effort.engineeringSkipped && engineeringEvidence(before.effortEvidence).length) {
+      throw new DomainError(400, "Remova os anexos da justificativa de Engenharia antes de marcar que a iniciativa não precisa de engenharia.");
     }
     if (!effort.fernandoEnabled && before.effortEvidence.fernando.length) {
       throw new DomainError(400, `Remova os anexos do esforço de ${FERNANDO_NAME} antes de retirá-lo.`);

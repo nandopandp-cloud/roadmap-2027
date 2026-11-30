@@ -20,12 +20,14 @@ import {
   FERNANDO_NAME,
   describeEffortStart,
   effortLanes,
+  engineeringEvidence,
   engineeringSquads,
   estimateKeys,
   estimateOf,
   evidenceOf,
   formatWeeks,
   lastDay,
+  laneKind,
   planEffort,
   quarterEndDate,
   quarterStartDate,
@@ -45,7 +47,7 @@ const fmt = (iso: string) => iso.split("-").reverse().slice(0, 2).join("/");
 export const EFFORT_KIND_ICON: Record<EffortLaneKind, typeof PenTool> = { design: PenTool, engineering: Code2, fernando: UserRound };
 
 type TrackDraft = { weeks: string; startMode: EffortEstimate["startMode"]; startDate: string; ownerId: string };
-type Draft = { lanes: Record<string, TrackDraft>; fernando: boolean; noDesign: boolean };
+type Draft = { lanes: Record<string, TrackDraft>; fernando: boolean; noDesign: boolean; noEngineering: boolean };
 
 function toDraft(effort: InitiativeEffort, lanes: EffortLane[]): Draft {
   const one = (e: EffortEstimate | null): TrackDraft => ({
@@ -58,6 +60,7 @@ function toDraft(effort: InitiativeEffort, lanes: EffortLane[]): Draft {
     lanes: Object.fromEntries(lanes.map((l) => [l.key, one(estimateOf(effort, l.key))])),
     fernando: effort.fernandoEnabled,
     noDesign: effort.designSkipped,
+    noEngineering: effort.engineeringSkipped,
   };
 }
 
@@ -70,10 +73,22 @@ const fromTrack = (t: TrackDraft | undefined) =>
     : { weeks: parseWeeks(t.weeks), startMode: t.startMode, startDate: t.startMode === "date" ? t.startDate : "", ownerId: t.ownerId || null };
 
 /** Esforço no formato salvo (valores ainda não validados), a partir de valores por faixa. */
-function assemble(values: Record<string, unknown>, fernando: boolean, noDesign: boolean): Record<string, unknown> {
-  const out: Record<string, unknown> = { design: null, designSkipped: noDesign, engineering: null, squads: {}, fernandoEnabled: fernando, fernando: null };
+/** O que a iniciativa dispensa: Design e/ou Engenharia. */
+type Skips = { noDesign: boolean; noEngineering: boolean };
+const skipped = (key: string, s: Skips) => (key === "design" && s.noDesign) || (laneKind(key as EffortLaneKey) === "engineering" && s.noEngineering);
+
+function assemble(values: Record<string, unknown>, fernando: boolean, skips: Skips): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    design: null,
+    designSkipped: skips.noDesign,
+    engineering: null,
+    engineeringSkipped: skips.noEngineering,
+    squads: {},
+    fernandoEnabled: fernando,
+    fernando: null,
+  };
   for (const [key, value] of Object.entries(values)) {
-    if (value === null || (key === "design" && noDesign)) continue;
+    if (value === null || skipped(key, skips)) continue;
     const squad = squadOfLane(key);
     if (squad !== null) (out.squads as Record<string, unknown>)[squad] = value;
     else out[key] = key === "fernando" && !fernando ? null : value;
@@ -85,9 +100,9 @@ const draftValues = (d: Draft) => Object.fromEntries(Object.entries(d.lanes).map
 
 /** Versão válida do rascunho para a prévia (frentes com erro ficam de fora). */
 function previewEffort(d: Draft): InitiativeEffort {
-  let out: InitiativeEffort = { ...EMPTY_EFFORT, fernandoEnabled: d.fernando, designSkipped: d.noDesign };
+  let out: InitiativeEffort = { ...EMPTY_EFFORT, fernandoEnabled: d.fernando, designSkipped: d.noDesign, engineeringSkipped: d.noEngineering };
   for (const [key, value] of Object.entries(draftValues(d))) {
-    if (value === null || (key === "fernando" && !d.fernando) || (key === "design" && d.noDesign)) continue;
+    if (value === null || (key === "fernando" && !d.fernando) || skipped(key, d)) continue;
     const parsed = effortEstimateSchema.safeParse(value);
     if (parsed.success) out = withEstimate(out, key as EffortLaneKey, parsed.data);
   }
@@ -330,7 +345,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
   const notify = useToast();
   // Todas as faixas possíveis (Fernando incluído), para o rascunho; as exibidas dependem da inclusão.
   const [allLanes] = useState(() =>
-    effortLanes({ ...initiative, effort: { ...initiative.effort, fernandoEnabled: true, designSkipped: false } }, data.squads),
+    effortLanes({ ...initiative, effort: { ...initiative.effort, fernandoEnabled: true, designSkipped: false, engineeringSkipped: false } }, data.squads),
   );
   const [initial] = useState(() => toDraft(initiative.effort, allLanes));
   const [draft, setDraft] = useState<Draft>(initial);
@@ -342,7 +357,8 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
   const fernandoFiles = evidenceOf(initiative.effortEvidence, "fernando").length;
   const fernandoOn = draft.fernando || fernandoFiles > 0;
   const designFiles = evidenceOf(initiative.effortEvidence, "design").length;
-  const lanes = allLanes.filter((l) => (l.kind !== "fernando" || fernandoOn) && (l.kind !== "design" || !draft.noDesign));
+  const engineeringFiles = engineeringEvidence(initiative.effortEvidence).length;
+  const lanes = allLanes.filter((l) => (l.kind !== "fernando" || fernandoOn) && !skipped(l.key, draft));
   const canUse = (key: EffortLaneKey) => canUseLane(key, allowed, isEditor);
   const canAttach = (key: EffortLaneKey) => canUseLane(key, evidence, isEditor);
   const splitSquads = engineeringSquads(initiative.platformIds, data.squads);
@@ -374,12 +390,15 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
     onClose();
   }
 
-  async function persist(values: Record<string, unknown>, fernando: boolean, noDesign: boolean, message: string) {
+  async function persist(values: Record<string, unknown>, fernando: boolean, skips: Skips, message: string) {
     // Frentes fora da permissão seguem exatamente como estão salvas.
     const keys = new Set<EffortLaneKey>([...allLanes.map((l) => l.key), ...estimateKeys(initiative.effort)]);
     const merged: Record<string, unknown> = {};
     for (const key of keys) merged[key] = canUse(key) ? (values[key] ?? null) : estimateOf(initiative.effort, key);
-    const payload = assemble(merged, isEditor ? fernando : initiative.effort.fernandoEnabled, canUse("design") ? noDesign : initiative.effort.designSkipped);
+    const payload = assemble(merged, isEditor ? fernando : initiative.effort.fernandoEnabled, {
+      noDesign: canUse("design") ? skips.noDesign : initiative.effort.designSkipped,
+      noEngineering: canUse("engineering") ? skips.noEngineering : initiative.effort.engineeringSkipped,
+    });
     const parsed = initiativeEffortSchema.safeParse(payload);
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error));
@@ -410,7 +429,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
       confirmLabel: "Limpar estimativa",
       tone: "danger",
     });
-    if (ok) await persist({}, fernandoOn, draft.noDesign, "Estimativa de esforço removida.");
+    if (ok) await persist({}, fernandoOn, draft, "Estimativa de esforço removida.");
   }
 
   async function removeFernando() {
@@ -562,7 +581,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
             icon={<CheckCircle2 size={16} />}
             loading={saving}
             disabled={!dirty}
-            onClick={() => persist(draftValues(draft), fernandoOn, draft.noDesign, "Estimativa de esforço salva.")}
+            onClick={() => persist(draftValues(draft), fernandoOn, draft, "Estimativa de esforço salva.")}
           >
             Salvar estimativa
           </Button>
@@ -571,7 +590,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
       }
     >
       <div className="flex flex-col gap-4">
-        {split && (
+        {split && !draft.noEngineering && (
           <p className="flex items-start gap-2 rounded-xl bg-[#e6eefd] px-4 py-3 text-[13px] leading-relaxed text-[#1d4fb8]">
             <Code2 size={16} className="mt-0.5 shrink-0" aria-hidden />
             <span>
@@ -580,24 +599,44 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
             </span>
           </p>
         )}
-        {canUse("design") ? (
-          <Checkbox
-            label="Não precisa de design"
-            hint={
-              designFiles > 0 && !draft.noDesign
-                ? "Remova os anexos da justificativa de Design antes de marcar."
-                : "A frente de Design sai da estimativa e do Gantt; a engenharia começa no início do quarter."
-            }
-            checked={draft.noDesign}
-            disabled={designFiles > 0 && !draft.noDesign}
-            onChange={(noDesign) => {
-              setDraft((d) => ({ ...d, noDesign }));
-              setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith("design."))));
-            }}
-          />
-        ) : (
-          draft.noDesign && <p className="text-[13px] font-semibold text-muted">Esta iniciativa não precisa de design.</p>
-        )}
+        <div className="flex flex-col gap-3 sm:flex-row sm:gap-6">
+          {canUse("design") ? (
+            <Checkbox
+              label="Não precisa de design"
+              hint={
+                designFiles > 0 && !draft.noDesign
+                  ? "Remova os anexos da justificativa de Design antes de marcar."
+                  : "A frente de Design sai da estimativa e do Gantt; a engenharia começa no início do quarter."
+              }
+              checked={draft.noDesign}
+              disabled={designFiles > 0 && !draft.noDesign}
+              onChange={(noDesign) => {
+                setDraft((d) => ({ ...d, noDesign }));
+                setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith("design."))));
+              }}
+            />
+          ) : (
+            draft.noDesign && <p className="text-[13px] font-semibold text-muted">Esta iniciativa não precisa de design.</p>
+          )}
+          {canUse("engineering") ? (
+            <Checkbox
+              label="Não precisa de engenharia"
+              hint={
+                engineeringFiles > 0 && !draft.noEngineering
+                  ? "Remova os anexos da justificativa de Engenharia antes de marcar."
+                  : `A frente de Engenharia${split ? " (de todos os squads)" : ""} sai da estimativa e do Gantt.`
+              }
+              checked={draft.noEngineering}
+              disabled={engineeringFiles > 0 && !draft.noEngineering}
+              onChange={(noEngineering) => {
+                setDraft((d) => ({ ...d, noEngineering }));
+                setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith("engineering.") && !k.startsWith("squads."))));
+              }}
+            />
+          ) : (
+            draft.noEngineering && <p className="text-[13px] font-semibold text-muted">Esta iniciativa não precisa de engenharia.</p>
+          )}
+        </div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">{lanes.map(card)}</div>
         {isEditor && !fernandoOn && (
           <button

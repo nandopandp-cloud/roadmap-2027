@@ -1,7 +1,7 @@
 import "server-only";
 import type { z } from "zod";
 import type { Viewer } from "@/lib/auth/session";
-import { allEvidence, EFFORT_TRACK_LABEL, engineeringSquads, evidenceOf, FERNANDO_NAME, laneKeysWithData, laneLabel, squadOfLane, withEvidence, type EffortLaneKey } from "@/lib/domain/effort";
+import { allEvidence, laneTrack, EFFORT_TRACK_LABEL, engineeringSquads, evidenceOf, FERNANDO_NAME, laneKeysWithData, laneLabel, squadOfLane, withEvidence, type EffortLaneKey } from "@/lib/domain/effort";
 import { canUseLane, evidenceTracksFor } from "@/lib/domain/effort-access";
 import {
   ATTACHMENT_CHUNK_BYTES,
@@ -62,6 +62,7 @@ function assertLane(viewer: Viewer, people: Parameters<typeof evidenceTracksFor>
  */
 function assertLaneExists(db: Database, initiative: Initiative, lane: EffortLaneKey) {
   if (lane === "design" && initiative.effort.designSkipped) throw new DomainError(400, "Esta iniciativa não precisa de design.");
+  if (laneTrack(lane) === "engineering" && initiative.effort.engineeringSkipped) throw new DomainError(400, "Esta iniciativa não precisa de engenharia.");
   if (lane === "engineering" && engineeringSquads(initiative.platformIds, db.squads).length >= 2) {
     throw new DomainError(400, "A engenharia desta iniciativa é dividida por squad: anexe na faixa do squad.");
   }

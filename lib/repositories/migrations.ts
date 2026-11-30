@@ -10,7 +10,7 @@ import { eligibleOwners } from "@/lib/domain/org";
 import { defaultRoadmapOrder } from "@/lib/domain/roadmap-order";
 import type { Database, IllustrationKey, Person, PlatformStrategy, ProposalSection, RepositoryLink, Roadmap2026Item, Squad, StrategyContext } from "@/lib/domain/types";
 
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 /** Ilustrações removidas da biblioteca → equivalentes atuais. */
 const RENAMED_ILLUSTRATIONS: Record<string, IllustrationKey | null> = { cometa: null, lua: null };
@@ -60,6 +60,7 @@ const RENAMED_ILLUSTRATIONS: Record<string, IllustrationKey | null> = { cometa: 
  *            (effort.fernandoEnabled/fernando, effortEvidence.fernando). Vazios até o time preencher;
  *            a estimativa única de Engenharia já gravada é mantida.
  * v24 → v25: "não precisa de design" (effort.designSkipped), desmarcado nos registros existentes.
+ * v25 → v26: "não precisa de engenharia" (effort.engineeringSkipped), desmarcado nos registros existentes.
  */
 export function migrateDatabase(db: Database): { db: Database; changed: boolean } {
   if ((db.schemaVersion ?? 1) >= SCHEMA_VERSION) return { db, changed: false };

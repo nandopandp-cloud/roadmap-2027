@@ -139,6 +139,8 @@ export function describeEffortChanges(
   const owner = (id: string | null) => (id ? nameOf(id) : "a definir");
   if (!before.designSkipped && after.designSkipped) changes.push("Marcado que a iniciativa não precisa de design.");
   if (before.designSkipped && !after.designSkipped) changes.push("Desmarcado: a iniciativa volta a ter a frente de Design.");
+  if (!before.engineeringSkipped && after.engineeringSkipped) changes.push("Marcado que a iniciativa não precisa de engenharia.");
+  if (before.engineeringSkipped && !after.engineeringSkipped) changes.push("Desmarcado: a iniciativa volta a ter a frente de Engenharia.");
   if (!before.fernandoEnabled && after.fernandoEnabled) changes.push(`Esforço de ${FERNANDO_NAME} incluído na estimativa.`);
   const keys = [...new Set([...estimateKeys(before), ...estimateKeys(after)])];
   for (const key of keys) {

@@ -12,7 +12,15 @@ export const EFFORT_TRACK_DISCIPLINE = { design: "design", engineering: "engenha
 /** Esforço opcional de Fernando Rodrigues (habilitado por iniciativa). */
 export const FERNANDO_NAME = "Fernando Rodrigues";
 
-export const EMPTY_EFFORT: InitiativeEffort = { design: null, designSkipped: false, engineering: null, squads: {}, fernandoEnabled: false, fernando: null };
+export const EMPTY_EFFORT: InitiativeEffort = {
+  design: null,
+  designSkipped: false,
+  engineering: null,
+  engineeringSkipped: false,
+  squads: {},
+  fernandoEnabled: false,
+  fernando: null,
+};
 export const EMPTY_EVIDENCE: EffortEvidence = { design: [], engineering: [], squads: {}, fernando: [] };
 
 /* ------------------------------ Frentes da estimativa ------------------------------ */
@@ -127,9 +135,10 @@ export function effortLanes(
   const lanes: EffortLane[] = i.effort.designSkipped ? [] : [{ key: "design", kind: "design", squadId: null, label: "Design" }];
   const derived = engineeringSquads(i.platformIds, squads);
   const split = derived.length >= 2;
-  if (!split) lanes.push({ key: "engineering", kind: "engineering", squadId: null, label: "Engenharia" });
+  const engineering = !i.effort.engineeringSkipped;
+  if (engineering && !split) lanes.push({ key: "engineering", kind: "engineering", squadId: null, label: "Engenharia" });
   const withData = [...new Set([...Object.keys(i.effort.squads), ...Object.keys(i.effortEvidence.squads)])];
-  const squadIds = [...(split ? derived.map((s) => s.id) : []), ...withData.filter((id) => !split || !derived.some((s) => s.id === id))];
+  const squadIds = engineering ? [...(split ? derived.map((s) => s.id) : []), ...withData.filter((id) => !split || !derived.some((s) => s.id === id))] : [];
   for (const id of squadIds) {
     const name = squads.find((s) => s.id === id)?.name ?? "squad removido";
     lanes.push({ key: squadLaneKey(id), kind: "engineering", squadId: id, label: `Engenharia · ${name}` });
@@ -139,14 +148,24 @@ export function effortLanes(
 }
 
 /**
- * Esforço que vale para a iniciativa: sem Design quando não precisa de design e sem a Engenharia
- * única quando a engenharia é dividida por squad (estimativa anterior à divisão, que sai ao salvar).
+ * Esforço que vale para a iniciativa: sem Design quando não precisa de design; sem Engenharia
+ * (única e por squad) quando não precisa de engenharia; e sem a Engenharia única quando a
+ * engenharia é dividida por squad (estimativa anterior à divisão, que sai ao salvar).
  */
 export function effectiveEffort(i: { platformIds: readonly string[]; effort: InitiativeEffort }, squads: readonly Squad[]): InitiativeEffort {
   const split = splitsEngineering(i.platformIds, squads);
-  if (!split && !i.effort.designSkipped) return i.effort;
-  return { ...i.effort, design: i.effort.designSkipped ? null : i.effort.design, engineering: split ? null : i.effort.engineering };
+  const { designSkipped, engineeringSkipped } = i.effort;
+  if (!split && !designSkipped && !engineeringSkipped) return i.effort;
+  return {
+    ...i.effort,
+    design: designSkipped ? null : i.effort.design,
+    engineering: split || engineeringSkipped ? null : i.effort.engineering,
+    squads: engineeringSkipped ? {} : i.effort.squads,
+  };
 }
+
+/** Anexos de engenharia (única e de todos os squads). */
+export const engineeringEvidence = (evidence: EffortEvidence): EffortAttachment[] => [...evidence.engineering, ...Object.values(evidence.squads).flat()];
 
 /** Colaborador Fernando Rodrigues no organograma (avatar da faixa), se cadastrado. */
 export function fernandoPerson(people: readonly Person[]): Person | undefined {
