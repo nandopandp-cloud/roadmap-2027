@@ -1,7 +1,7 @@
 import "server-only";
 import type { z } from "zod";
 import type { Viewer } from "@/lib/auth/session";
-import { EFFORT_TRACK_LABEL, EMPTY_EFFORT, EMPTY_EVIDENCE, engineeringSquads, estimateKeys, estimateOf, FERNANDO_NAME, laneLabel, squadOfLane } from "@/lib/domain/effort";
+import { EFFORT_TRACK_LABEL, EMPTY_EFFORT, EMPTY_EVIDENCE, engineeringSquads, splitsEngineering, estimateKeys, estimateOf, FERNANDO_NAME, laneLabel, squadOfLane } from "@/lib/domain/effort";
 import { canUseLane, effortTracksFor } from "@/lib/domain/effort-access";
 import { personForEmail } from "@/lib/domain/access";
 import { eligibleOwners, squadNamesOf, squadOwners } from "@/lib/domain/org";
@@ -399,8 +399,10 @@ export async function patchPlanning(id: string, data: unknown, viewer: Viewer): 
 export async function patchEffort(id: string, data: unknown, viewer: Viewer): Promise<Initiative> {
   const parsed = parse(initiativeEffortSchema, data);
   // Fernando Rodrigues responde pelo próprio esforço: sem campo de responsável; retirado = sem estimativa.
-  const effort: InitiativeEffort = {
+  // Sem necessidade de design, a frente de Design fica sem estimativa.
+  const received: InitiativeEffort = {
     ...parsed,
+    design: parsed.designSkipped ? null : parsed.design,
     fernando: parsed.fernandoEnabled && parsed.fernando ? { ...parsed.fernando, ownerId: null } : null,
   };
   return getRepository().transaction((db) => {
@@ -412,11 +414,17 @@ export async function patchEffort(id: string, data: unknown, viewer: Viewer): Pr
       throw new DomainError(403, "Só editores, tech leads e a coordenação de design estimam o esforço das iniciativas.");
     }
     const before = db.initiatives[index];
+    // Engenharia dividida por squad: a estimativa única (anterior à divisão) deixa de valer.
+    const effort: InitiativeEffort = splitsEngineering(before.platformIds, db.squads) ? { ...received, engineering: null } : received;
     const keys = [...new Set([...estimateKeys(before.effort), ...estimateKeys(effort)])];
     const blocked = keys.filter((k) => !canUseLane(k, allowed, isEditor) && !sameEstimate(estimateOf(before.effort, k), estimateOf(effort, k)));
-    if (blocked.length || (!isEditor && before.effort.fernandoEnabled !== effort.fernandoEnabled)) {
+    const designFlagBlocked = before.effort.designSkipped !== effort.designSkipped && !allowed.includes("design");
+    if (blocked.length || designFlagBlocked || (!isEditor && before.effort.fernandoEnabled !== effort.fernandoEnabled)) {
       const own = allowed.map((t) => EFFORT_TRACK_LABEL[t]).join(" e ");
       throw new DomainError(403, `Seu perfil estima apenas o esforço de ${own}.`);
+    }
+    if (effort.designSkipped && before.effortEvidence.design.length) {
+      throw new DomainError(400, "Remova os anexos da justificativa de Design antes de marcar que a iniciativa não precisa de design.");
     }
     if (!effort.fernandoEnabled && before.effortEvidence.fernando.length) {
       throw new DomainError(400, `Remova os anexos do esforço de ${FERNANDO_NAME} antes de retirá-lo.`);

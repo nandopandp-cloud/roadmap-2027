@@ -8,7 +8,7 @@ import { JustificationChips } from "@/components/roadmap/effort-justification";
 import { Button } from "@/components/ui/button";
 import { useEffortTracks, useEvidenceTracks, useRoadmap } from "@/lib/client/store";
 import { EFFORT_TONE } from "@/lib/client/tones";
-import { allEvidence, describeEffortStart, effortLanes, estimateOf, evidenceOf, formatWeeks, hasEffort, lastDay, planEffort } from "@/lib/domain/effort";
+import { describeEffortStart, effectiveEffort, effortLanes, estimateOf, evidenceOf, formatWeeks, lastDay, planEffort } from "@/lib/domain/effort";
 import { QUARTER_LABEL } from "@/lib/domain/labels";
 import type { Initiative } from "@/lib/domain/types";
 
@@ -22,9 +22,9 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
   const canAttach = useEvidenceTracks().length > 0;
   const canEdit = canEstimate || canAttach;
   const [editing, setEditing] = useState(false);
-  const plan = planEffort(i.effort, i.quarter);
-  const any = hasEffort(i.effort) || allEvidence(i.effortEvidence).length > 0;
+  const plan = planEffort(effectiveEffort(i, data.squads), i.quarter);
   const lanes = effortLanes(i, data.squads);
+  const any = i.effort.designSkipped || lanes.some((l) => estimateOf(i.effort, l.key) || evidenceOf(i.effortEvidence, l.key).length > 0);
   const ownerName = (id: string | null) => (id ? data.people.find((p) => p.id === id)?.name : undefined);
 
   return (
@@ -52,6 +52,7 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
         />
       ) : (
         <>
+          {i.effort.designSkipped && <p className="mb-2 text-[13px] font-semibold text-muted">Não precisa de design.</p>}
           <ul className="mt-1 flex flex-col gap-2.5">
             {lanes.map((lane) => {
               const estimate = estimateOf(i.effort, lane.key);
@@ -79,7 +80,7 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
                     {estimate && (
                       <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">
                         {lane.kind !== "fernando" && (owner ? `Responsável: ${owner} · ` : "Responsável a definir · ")}
-                        {placed ? `${fmt(placed.start)} a ${fmt(lastDay(placed.end))}` : `começa ${describeEffortStart(lane.kind, estimate)}`}
+                        {placed ? `${fmt(placed.start)} a ${fmt(lastDay(placed.end))}` : `começa ${describeEffortStart(lane.kind, estimate, i.effort.designSkipped)}`}
                       </span>
                     )}
                     {(estimate || files.length > 0) && <JustificationChips items={files} />}

@@ -305,12 +305,25 @@ export function RadioCards<T extends string>({
   );
 }
 
-export function Checkbox({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) {
+export function Checkbox({
+  label,
+  checked,
+  onChange,
+  hint,
+  disabled = false,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  hint?: string;
+  disabled?: boolean;
+}) {
   return (
-    <label className="flex cursor-pointer items-start gap-3">
+    <label className={disabled ? "flex cursor-not-allowed items-start gap-3 opacity-60" : "flex cursor-pointer items-start gap-3"}>
       <input
         type="checkbox"
         checked={checked}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
         className="mt-0.5 h-[18px] w-[18px] shrink-0 accent-[#00857c]"
       />

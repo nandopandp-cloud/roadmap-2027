@@ -137,6 +137,8 @@ export function describeEffortChanges(
 ): string[] {
   const changes: string[] = [];
   const owner = (id: string | null) => (id ? nameOf(id) : "a definir");
+  if (!before.designSkipped && after.designSkipped) changes.push("Marcado que a iniciativa não precisa de design.");
+  if (before.designSkipped && !after.designSkipped) changes.push("Desmarcado: a iniciativa volta a ter a frente de Design.");
   if (!before.fernandoEnabled && after.fernandoEnabled) changes.push(`Esforço de ${FERNANDO_NAME} incluído na estimativa.`);
   const keys = [...new Set([...estimateKeys(before), ...estimateKeys(after)])];
   for (const key of keys) {
@@ -151,12 +153,12 @@ export function describeEffortChanges(
     }
     if (!prev) {
       const who = next.ownerId ? `, responsável: ${owner(next.ownerId)}` : "";
-      changes.push(`Esforço de ${label} estimado em ${formatWeeks(next.weeks)}, começando ${describeEffortStart(track, next)}${who}.`);
+      changes.push(`Esforço de ${label} estimado em ${formatWeeks(next.weeks)}, começando ${describeEffortStart(track, next, after.designSkipped)}${who}.`);
       continue;
     }
     if (prev.weeks !== next.weeks) changes.push(`Esforço de ${label} alterado de ${formatWeeks(prev.weeks)} para ${formatWeeks(next.weeks)}.`);
-    const prevStart = describeEffortStart(track, prev);
-    const nextStart = describeEffortStart(track, next);
+    const prevStart = describeEffortStart(track, prev, before.designSkipped);
+    const nextStart = describeEffortStart(track, next, after.designSkipped);
     if (prevStart !== nextStart) changes.push(`Início do esforço de ${label} alterado: ${nextStart} (antes: ${prevStart}).`);
     if (prev.ownerId !== next.ownerId) changes.push(`Responsável pelo esforço de ${label}: ${owner(next.ownerId)} (antes: ${owner(prev.ownerId)}).`);
   }

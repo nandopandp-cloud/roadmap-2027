@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { EffortJustification } from "@/components/roadmap/effort-justification";
 import { Modal, useConfirm } from "@/components/ui/dialog";
-import { Field, SelectField } from "@/components/ui/fields";
+import { Checkbox, Field, SelectField } from "@/components/ui/fields";
 import { useToast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/client/api";
 import { useEffortTracks, useEvidenceTracks, useIsEffortEditor, useRoadmap } from "@/lib/client/store";
@@ -45,7 +45,7 @@ const fmt = (iso: string) => iso.split("-").reverse().slice(0, 2).join("/");
 export const EFFORT_KIND_ICON: Record<EffortLaneKind, typeof PenTool> = { design: PenTool, engineering: Code2, fernando: UserRound };
 
 type TrackDraft = { weeks: string; startMode: EffortEstimate["startMode"]; startDate: string; ownerId: string };
-type Draft = { lanes: Record<string, TrackDraft>; fernando: boolean };
+type Draft = { lanes: Record<string, TrackDraft>; fernando: boolean; noDesign: boolean };
 
 function toDraft(effort: InitiativeEffort, lanes: EffortLane[]): Draft {
   const one = (e: EffortEstimate | null): TrackDraft => ({
@@ -54,7 +54,11 @@ function toDraft(effort: InitiativeEffort, lanes: EffortLane[]): Draft {
     startDate: e?.startDate ?? "",
     ownerId: e?.ownerId ?? "",
   });
-  return { lanes: Object.fromEntries(lanes.map((l) => [l.key, one(estimateOf(effort, l.key))])), fernando: effort.fernandoEnabled };
+  return {
+    lanes: Object.fromEntries(lanes.map((l) => [l.key, one(estimateOf(effort, l.key))])),
+    fernando: effort.fernandoEnabled,
+    noDesign: effort.designSkipped,
+  };
 }
 
 const parseWeeks = (value: string) => Number(value.trim().replace(",", "."));
@@ -66,10 +70,10 @@ const fromTrack = (t: TrackDraft | undefined) =>
     : { weeks: parseWeeks(t.weeks), startMode: t.startMode, startDate: t.startMode === "date" ? t.startDate : "", ownerId: t.ownerId || null };
 
 /** Esforço no formato salvo (valores ainda não validados), a partir de valores por faixa. */
-function assemble(values: Record<string, unknown>, fernando: boolean): Record<string, unknown> {
-  const out: Record<string, unknown> = { design: null, engineering: null, squads: {}, fernandoEnabled: fernando, fernando: null };
+function assemble(values: Record<string, unknown>, fernando: boolean, noDesign: boolean): Record<string, unknown> {
+  const out: Record<string, unknown> = { design: null, designSkipped: noDesign, engineering: null, squads: {}, fernandoEnabled: fernando, fernando: null };
   for (const [key, value] of Object.entries(values)) {
-    if (value === null) continue;
+    if (value === null || (key === "design" && noDesign)) continue;
     const squad = squadOfLane(key);
     if (squad !== null) (out.squads as Record<string, unknown>)[squad] = value;
     else out[key] = key === "fernando" && !fernando ? null : value;
@@ -81,9 +85,9 @@ const draftValues = (d: Draft) => Object.fromEntries(Object.entries(d.lanes).map
 
 /** Versão válida do rascunho para a prévia (frentes com erro ficam de fora). */
 function previewEffort(d: Draft): InitiativeEffort {
-  let out: InitiativeEffort = { ...EMPTY_EFFORT, fernandoEnabled: d.fernando };
+  let out: InitiativeEffort = { ...EMPTY_EFFORT, fernandoEnabled: d.fernando, designSkipped: d.noDesign };
   for (const [key, value] of Object.entries(draftValues(d))) {
-    if (value === null || (key === "fernando" && !d.fernando)) continue;
+    if (value === null || (key === "fernando" && !d.fernando) || (key === "design" && d.noDesign)) continue;
     const parsed = effortEstimateSchema.safeParse(value);
     if (parsed.success) out = withEstimate(out, key as EffortLaneKey, parsed.data);
   }
@@ -289,7 +293,7 @@ const TRACK_FILLED_BY: Record<EffortLaneKind, string> = {
 };
 
 /** Frente que a pessoa não pode estimar: valores atuais, sem edição. */
-function ReadOnlyTrack({ kind, estimate, ownerName }: { kind: EffortLaneKind; estimate: EffortEstimate | null; ownerName?: string }) {
+function ReadOnlyTrack({ kind, estimate, ownerName, noDesign }: { kind: EffortLaneKind; estimate: EffortEstimate | null; ownerName?: string; noDesign: boolean }) {
   if (!estimate) return <p className="text-[13.5px] italic text-subtle">Ainda não estimado. {TRACK_FILLED_BY[kind]}</p>;
   return (
     <div className="flex flex-col gap-2 text-[13.5px] text-muted">
@@ -301,7 +305,7 @@ function ReadOnlyTrack({ kind, estimate, ownerName }: { kind: EffortLaneKind; es
       )}
       <p>
         <span className="font-bold text-ink">Início: </span>
-        {describeEffortStart(kind, estimate)}
+        {describeEffortStart(kind, estimate, noDesign)}
       </p>
       <p className="flex items-center gap-1.5 text-[12.5px] text-subtle">
         <Lock size={13} aria-hidden /> {TRACK_FILLED_BY[kind]}
@@ -325,7 +329,9 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
   const confirm = useConfirm();
   const notify = useToast();
   // Todas as faixas possíveis (Fernando incluído), para o rascunho; as exibidas dependem da inclusão.
-  const [allLanes] = useState(() => effortLanes({ ...initiative, effort: { ...initiative.effort, fernandoEnabled: true } }, data.squads));
+  const [allLanes] = useState(() =>
+    effortLanes({ ...initiative, effort: { ...initiative.effort, fernandoEnabled: true, designSkipped: false } }, data.squads),
+  );
   const [initial] = useState(() => toDraft(initiative.effort, allLanes));
   const [draft, setDraft] = useState<Draft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -335,7 +341,8 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
   const ownLabel = allowed.map((t) => EFFORT_TRACK_LABEL[t]).join(" e ");
   const fernandoFiles = evidenceOf(initiative.effortEvidence, "fernando").length;
   const fernandoOn = draft.fernando || fernandoFiles > 0;
-  const lanes = allLanes.filter((l) => l.kind !== "fernando" || fernandoOn);
+  const designFiles = evidenceOf(initiative.effortEvidence, "design").length;
+  const lanes = allLanes.filter((l) => (l.kind !== "fernando" || fernandoOn) && (l.kind !== "design" || !draft.noDesign));
   const canUse = (key: EffortLaneKey) => canUseLane(key, allowed, isEditor);
   const canAttach = (key: EffortLaneKey) => canUseLane(key, evidence, isEditor);
   const splitSquads = engineeringSquads(initiative.platformIds, data.squads);
@@ -367,12 +374,12 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
     onClose();
   }
 
-  async function persist(values: Record<string, unknown>, fernando: boolean, message: string) {
+  async function persist(values: Record<string, unknown>, fernando: boolean, noDesign: boolean, message: string) {
     // Frentes fora da permissão seguem exatamente como estão salvas.
     const keys = new Set<EffortLaneKey>([...allLanes.map((l) => l.key), ...estimateKeys(initiative.effort)]);
     const merged: Record<string, unknown> = {};
     for (const key of keys) merged[key] = canUse(key) ? (values[key] ?? null) : estimateOf(initiative.effort, key);
-    const payload = assemble(merged, isEditor ? fernando : initiative.effort.fernandoEnabled);
+    const payload = assemble(merged, isEditor ? fernando : initiative.effort.fernandoEnabled, canUse("design") ? noDesign : initiative.effort.designSkipped);
     const parsed = initiativeEffortSchema.safeParse(payload);
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error));
@@ -403,7 +410,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
       confirmLabel: "Limpar estimativa",
       tone: "danger",
     });
-    if (ok) await persist({}, fernandoOn, "Estimativa de esforço removida.");
+    if (ok) await persist({}, fernandoOn, draft.noDesign, "Estimativa de esforço removida.");
   }
 
   async function removeFernando() {
@@ -444,7 +451,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
           weeks={saved?.weeks ?? null}
           subtitle={canAttach(key) ? "Você anexa a justificativa desta frente" : "Somente leitura para o seu perfil"}
         >
-          <ReadOnlyTrack kind={lane.kind} estimate={saved} ownerName={personName(saved?.ownerId ?? null)} />
+          <ReadOnlyTrack kind={lane.kind} estimate={saved} ownerName={personName(saved?.ownerId ?? null)} noDesign={draft.noDesign} />
           <EffortJustification initiative={initiative} lane={lane} readOnly={!canAttach(key)} />
         </TrackCard>
       );
@@ -459,10 +466,10 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
     const candidates = data.people
       .filter((p) => (p.discipline === discipline && inSquads.has(p.id)) || p.id === ownerId)
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-    const autoLabel =
-      lane.kind === "engineering"
-        ? `Logo após o design${designEnd ? ` (${fmt(designEnd)})` : ""}`
-        : `No início do quarter${quarterStart ? ` (${fmt(quarterStart)})` : ""}`;
+    const afterDesign = lane.kind === "engineering" && !draft.noDesign;
+    const autoLabel = afterDesign
+      ? `Logo após o design${designEnd ? ` (${fmt(designEnd)})` : ""}`
+      : `No início do quarter${quarterStart ? ` (${fmt(quarterStart)})` : ""}`;
     const error = (field: string) => errors[`${errorPrefix(key)}.${field}`];
     return (
       <TrackCard key={key} lane={lane} weeks={estimateOf(preview, key)?.weeks ?? null} action={fernandoAction}>
@@ -493,7 +500,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
         )}
         <SelectField label="Início" value={value.startMode} onChange={(e) => set(key, { startMode: e.target.value as TrackDraft["startMode"] })}>
           <option value="auto">{autoLabel}</option>
-          {lane.kind === "engineering" && <option value="parallel">Junto com o design (em paralelo)</option>}
+          {(afterDesign || value.startMode === "parallel") && <option value="parallel">Junto com o design (em paralelo)</option>}
           <option value="date">Em uma data específica</option>
         </SelectField>
         {value.startMode === "date" && (
@@ -555,7 +562,7 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
             icon={<CheckCircle2 size={16} />}
             loading={saving}
             disabled={!dirty}
-            onClick={() => persist(draftValues(draft), fernandoOn, "Estimativa de esforço salva.")}
+            onClick={() => persist(draftValues(draft), fernandoOn, draft.noDesign, "Estimativa de esforço salva.")}
           >
             Salvar estimativa
           </Button>
@@ -572,6 +579,24 @@ export function EffortDialog({ initiative, onClose }: { initiative: Initiative; 
               justificativa.
             </span>
           </p>
+        )}
+        {canUse("design") ? (
+          <Checkbox
+            label="Não precisa de design"
+            hint={
+              designFiles > 0 && !draft.noDesign
+                ? "Remova os anexos da justificativa de Design antes de marcar."
+                : "A frente de Design sai da estimativa e do Gantt; a engenharia começa no início do quarter."
+            }
+            checked={draft.noDesign}
+            disabled={designFiles > 0 && !draft.noDesign}
+            onChange={(noDesign) => {
+              setDraft((d) => ({ ...d, noDesign }));
+              setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith("design."))));
+            }}
+          />
+        ) : (
+          draft.noDesign && <p className="text-[13px] font-semibold text-muted">Esta iniciativa não precisa de design.</p>
         )}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">{lanes.map(card)}</div>
         {isEditor && !fernandoOn && (

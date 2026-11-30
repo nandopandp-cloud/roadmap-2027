@@ -215,6 +215,8 @@ const squadEstimates = z
 
 export const initiativeEffortSchema = z.object({
   design: effortEstimateSchema.nullable().default(null),
+  /** A iniciativa não precisa de design: a frente de Design sai da estimativa. */
+  designSkipped: z.boolean().default(false),
   /** Engenharia única (iniciativas de um squad; nas divididas, só a estimativa anterior à divisão). */
   engineering: effortEstimateSchema.nullable().default(null),
   squads: squadEstimates,
@@ -420,7 +422,7 @@ export const initiativeSchema = initiativeFieldsSchema.extend({
   /** Repositórios do GitHub (editados na aba Repositório do drawer, não no formulário). */
   repositories: z.array(repositoryLinkSchema).max(10).default([]),
   /** Semanas de esforço de Design e Engenharia (editadas no Gantt e na aba Roadmap). */
-  effort: initiativeEffortSchema.default({ design: null, engineering: null, squads: {}, fernandoEnabled: false, fernando: null }),
+  effort: initiativeEffortSchema.default({ design: null, designSkipped: false, engineering: null, squads: {}, fernandoEnabled: false, fernando: null }),
   /** Justificativa do esforço: arquivos e links de cada frente (anexados na janela de esforço). */
   effortEvidence: effortEvidenceSchema.default({ design: [], engineering: [], squads: {}, fernando: [] }),
   /** Posição na coluna do roadmap (quarter); alterada ao arrastar os cards. Não faz parte do formulário. */

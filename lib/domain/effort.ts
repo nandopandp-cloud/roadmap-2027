@@ -12,7 +12,7 @@ export const EFFORT_TRACK_DISCIPLINE = { design: "design", engineering: "engenha
 /** Esforço opcional de Fernando Rodrigues (habilitado por iniciativa). */
 export const FERNANDO_NAME = "Fernando Rodrigues";
 
-export const EMPTY_EFFORT: InitiativeEffort = { design: null, engineering: null, squads: {}, fernandoEnabled: false, fernando: null };
+export const EMPTY_EFFORT: InitiativeEffort = { design: null, designSkipped: false, engineering: null, squads: {}, fernandoEnabled: false, fernando: null };
 export const EMPTY_EVIDENCE: EffortEvidence = { design: [], engineering: [], squads: {}, fernando: [] };
 
 /* ------------------------------ Frentes da estimativa ------------------------------ */
@@ -115,8 +115,8 @@ export const fernandoActive = (effort: InitiativeEffort, evidence: EffortEvidenc
   effort.fernandoEnabled || !!effort.fernando || evidence.fernando.length > 0;
 
 /**
- * Faixas exibidas para a iniciativa: Design; Engenharia (única) ou uma por squad de engenharia
- * (2+ squads) — a Engenharia única continua aparecendo se já tiver estimativa ou anexos; squads
+ * Faixas exibidas para a iniciativa: Design (some quando a iniciativa não precisa de design);
+ * Engenharia única ou, com 2+ squads de engenharia, uma por squad (a única deixa de valer); squads
  * fora das plataformas (ou removidos) com dados também aparecem, para nada se perder; e o
  * esforço de Fernando Rodrigues, quando habilitado.
  */
@@ -124,11 +124,10 @@ export function effortLanes(
   i: { platformIds: readonly string[]; effort: InitiativeEffort; effortEvidence: EffortEvidence },
   squads: readonly Squad[],
 ): EffortLane[] {
-  const lanes: EffortLane[] = [{ key: "design", kind: "design", squadId: null, label: "Design" }];
+  const lanes: EffortLane[] = i.effort.designSkipped ? [] : [{ key: "design", kind: "design", squadId: null, label: "Design" }];
   const derived = engineeringSquads(i.platformIds, squads);
   const split = derived.length >= 2;
-  const generalHasData = !!i.effort.engineering || i.effortEvidence.engineering.length > 0;
-  if (!split || generalHasData) lanes.push({ key: "engineering", kind: "engineering", squadId: null, label: split ? "Engenharia (sem squad)" : "Engenharia" });
+  if (!split) lanes.push({ key: "engineering", kind: "engineering", squadId: null, label: "Engenharia" });
   const withData = [...new Set([...Object.keys(i.effort.squads), ...Object.keys(i.effortEvidence.squads)])];
   const squadIds = [...(split ? derived.map((s) => s.id) : []), ...withData.filter((id) => !split || !derived.some((s) => s.id === id))];
   for (const id of squadIds) {
@@ -137,6 +136,16 @@ export function effortLanes(
   }
   if (fernandoActive(i.effort, i.effortEvidence)) lanes.push({ key: "fernando", kind: "fernando", squadId: null, label: FERNANDO_NAME });
   return lanes;
+}
+
+/**
+ * Esforço que vale para a iniciativa: sem Design quando não precisa de design e sem a Engenharia
+ * única quando a engenharia é dividida por squad (estimativa anterior à divisão, que sai ao salvar).
+ */
+export function effectiveEffort(i: { platformIds: readonly string[]; effort: InitiativeEffort }, squads: readonly Squad[]): InitiativeEffort {
+  const split = splitsEngineering(i.platformIds, squads);
+  if (!split && !i.effort.designSkipped) return i.effort;
+  return { ...i.effort, design: i.effort.designSkipped ? null : i.effort.design, engineering: split ? null : i.effort.engineering };
 }
 
 /** Colaborador Fernando Rodrigues no organograma (avatar da faixa), se cadastrado. */
@@ -221,9 +230,9 @@ export const formatWeeksShort = (weeks: number) => `${number(weeks)} sem`;
 
 export const hasEffort = (effort: InitiativeEffort) => !!(effort.design || effort.engineering || effort.fernando || Object.keys(effort.squads).length);
 
-/** Como o início da frente é definido, em texto (histórico e resumo). */
-export function describeEffortStart(kind: EffortLaneKind, estimate: EffortEstimate): string {
+/** Como o início da frente é definido, em texto (histórico e resumo). `noDesign`: a iniciativa não precisa de design. */
+export function describeEffortStart(kind: EffortLaneKind, estimate: EffortEstimate, noDesign = false): string {
   if (estimate.startMode === "date" && estimate.startDate) return `em ${estimate.startDate.split("-").reverse().join("/")}`;
-  if (kind === "engineering") return estimate.startMode === "parallel" ? "junto com o design" : "logo após o design";
+  if (kind === "engineering" && !noDesign) return estimate.startMode === "parallel" ? "junto com o design" : "logo após o design";
   return "no início do quarter";
 }

@@ -56,8 +56,15 @@ function assertLane(viewer: Viewer, people: Parameters<typeof evidenceTracksFor>
   }
 }
 
-/** Squad da faixa precisa ser de engenharia da iniciativa (ou já ter dados nela). */
+/**
+ * A faixa precisa valer para a iniciativa: Design só se ela precisa de design; Engenharia única só
+ * sem divisão por squad; squad só se for de engenharia da iniciativa (ou já tiver dados nela).
+ */
 function assertLaneExists(db: Database, initiative: Initiative, lane: EffortLaneKey) {
+  if (lane === "design" && initiative.effort.designSkipped) throw new DomainError(400, "Esta iniciativa não precisa de design.");
+  if (lane === "engineering" && engineeringSquads(initiative.platformIds, db.squads).length >= 2) {
+    throw new DomainError(400, "A engenharia desta iniciativa é dividida por squad: anexe na faixa do squad.");
+  }
   const squadId = squadOfLane(lane);
   if (squadId === null || laneKeysWithData(initiative.effort, initiative.effortEvidence).includes(lane)) return;
   const squads = engineeringSquads(initiative.platformIds, db.squads);

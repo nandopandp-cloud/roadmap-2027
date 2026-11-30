@@ -10,6 +10,7 @@ import { EFFORT_TONE, STATUS_TONE } from "@/lib/client/tones";
 import { QUARTERS, ROADMAP_YEAR } from "@/lib/domain/constants";
 import { canUseLane } from "@/lib/domain/effort-access";
 import {
+  effectiveEffort,
   effortLanes,
   fernandoPerson,
   formatWeeks,
@@ -19,6 +20,7 @@ import {
   planEffort,
   quarterEndDate,
   type EffortLane,
+  type EffortPlan,
   type EffortTrack,
 } from "@/lib/domain/effort";
 import { QUARTER_LABEL, STATUS_LABEL } from "@/lib/domain/labels";
@@ -62,6 +64,7 @@ const laneTop = (index: number) => LANE_TOP + index * LANE_STEP;
  */
 function EffortLanes({
   initiative: i,
+  plan,
   lanes,
   isEditor,
   effortTracks,
@@ -71,6 +74,8 @@ function EffortLanes({
   people,
 }: {
   initiative: Initiative;
+  /** Esforço posicionado no calendário (só as frentes que valem para a iniciativa). */
+  plan: EffortPlan;
   lanes: EffortLane[];
   /** Editores incluem e estimam o esforço de Fernando Rodrigues. */
   isEditor: boolean;
@@ -87,7 +92,6 @@ function EffortLanes({
   const canEstimate = effortTracks.length > 0;
   // Quem só anexa a justificativa também abre a janela de esforço.
   const canEdit = canEstimate || attachTracks.length > 0;
-  const plan = planEffort(i.effort, i.quarter);
   const qEnd = i.quarter ? clampedPosition(quarterEndDate(i.quarter)) : 100;
   const qStart = i.quarter ? quarterStart(i.quarter) : null;
 
@@ -246,7 +250,7 @@ function GanttRow({
   onOpen: () => void;
   onEditEffort: () => void;
 }) {
-  const plan = planEffort(i.effort, i.quarter);
+  const plan = planEffort(effectiveEffort(i, squads), i.quarter);
   const canEdit = effortTracks.length > 0 || attachTracks.length > 0;
   // Com esforço visível, a linha ganha uma faixa por frente (Design, Engenharia ou cada squad, Fernando); os marcos descem.
   const effortLaneList = effortLanes(i, squads);
@@ -355,6 +359,7 @@ function GanttRow({
           <span className="relative block">
             <EffortLanes
               initiative={i}
+              plan={plan}
               lanes={effortLaneList}
               isEditor={isEditor}
               effortTracks={effortTracks}
