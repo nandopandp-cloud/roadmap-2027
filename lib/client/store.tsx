@@ -5,7 +5,7 @@ import { api, ApiError, type Snapshot } from "@/lib/client/api";
 import { emptyContext } from "@/lib/domain/context";
 import { applyMove } from "@/lib/domain/org";
 import { placeInColumn, type RoadmapTarget } from "@/lib/domain/roadmap-order";
-import { EFFORT_TRACKS, type EffortTrack } from "@/lib/domain/effort";
+import { EFFORT_TRACKS, type EffortLaneKey, type EffortTrack } from "@/lib/domain/effort";
 import { effortTracksFor, evidenceTracksFor } from "@/lib/domain/effort-access";
 import { ATTACHMENT_CHUNK_BYTES, ATTACHMENT_MAX_BYTES, attachmentTypeOf } from "@/lib/domain/effort-attachments";
 import type { Initiative, InitiativeEffort, InitiativeInput, Person, PersonMove, Platform, Squad, StrategyContext } from "@/lib/domain/types";
@@ -42,8 +42,8 @@ interface RoadmapStore {
   /** Salva o esforço estimado (rota própria: também aceita tech leads e coordenação de design). */
   saveEffort: (id: string, effort: InitiativeEffort) => Promise<Initiative>;
   /** Envia um arquivo da justificativa do esforço (em partes) e o anexa à frente. */
-  uploadEffortFile: (id: string, track: EffortTrack, file: File, onProgress?: (fraction: number) => void) => Promise<Initiative>;
-  addEffortLink: (id: string, track: EffortTrack, url: string) => Promise<Initiative>;
+  uploadEffortFile: (id: string, lane: EffortLaneKey, file: File, onProgress?: (fraction: number) => void) => Promise<Initiative>;
+  addEffortLink: (id: string, lane: EffortLaneKey, url: string) => Promise<Initiative>;
   removeEffortAttachment: (id: string, attachmentId: string) => Promise<Initiative>;
   moveInitiative: (id: string, target: RoadmapTarget) => Promise<void>;
   savePlatform: (id: string | null, data: unknown) => Promise<Platform>;
@@ -145,7 +145,7 @@ export function RoadmapProvider({ children }: { children: ReactNode }) {
   );
 
   const uploadEffortFile = useCallback<RoadmapStore["uploadEffortFile"]>(
-    async (id, track, file, onProgress) => {
+    async (id, lane, file, onProgress) => {
       if (!attachmentTypeOf(file.name)) {
         throw new ApiError("Tipo de arquivo não aceito. Envie imagem, PDF, documento, planilha, apresentação ou arquivo do Figma.", 415);
       }
@@ -157,7 +157,7 @@ export function RoadmapProvider({ children }: { children: ReactNode }) {
         await api.uploadEffortPart(uploadId, part, file.slice(part * ATTACHMENT_CHUNK_BYTES, (part + 1) * ATTACHMENT_CHUNK_BYTES));
         onProgress?.((part + 1) / (parts + 1));
       }
-      const updated = await api.addEffortAttachment(id, { kind: "file", track, name: file.name, size: file.size, uploadId, parts });
+      const updated = await api.addEffortAttachment(id, { kind: "file", lane, name: file.name, size: file.size, uploadId, parts });
       onProgress?.(1);
       upsertInitiative(updated);
       return updated;
@@ -166,8 +166,8 @@ export function RoadmapProvider({ children }: { children: ReactNode }) {
   );
 
   const addEffortLink = useCallback<RoadmapStore["addEffortLink"]>(
-    async (id, track, url) => {
-      const updated = await api.addEffortAttachment(id, { kind: "link", track, url });
+    async (id, lane, url) => {
+      const updated = await api.addEffortAttachment(id, { kind: "link", lane, url });
       upsertInitiative(updated);
       return updated;
     },
@@ -361,6 +361,12 @@ export function useEvidenceTracks(): EffortTrack[] {
   if (!data.viewer || data.readOnlyReason === "armazenamento") return [];
   if (data.writable) return [...EFFORT_TRACKS];
   return evidenceTracksFor(data.viewer, data.people);
+}
+
+/** Esforço de Fernando Rodrigues: incluído, estimado e justificado só por editores. */
+export function useIsEffortEditor(): boolean {
+  const { data } = useRoadmap();
+  return !!data.viewer && data.readOnlyReason !== "armazenamento" && data.writable;
 }
 
 export function useRoadmap(): RoadmapStore {

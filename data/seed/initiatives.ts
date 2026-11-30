@@ -43,8 +43,8 @@ const base = {
   customImage: null,
   roadmapOrder: 0,
   repositories: [],
-  effort: { design: null, engineering: null },
-  effortEvidence: { design: [], engineering: [] },
+  effort: { design: null, engineering: null, squads: {}, fernandoEnabled: false, fernando: null },
+  effortEvidence: { design: [], engineering: [], squads: {}, fernando: [] },
   upcoming: false,
 } satisfies Partial<Initiative>;
 

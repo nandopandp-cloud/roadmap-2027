@@ -1,4 +1,4 @@
-import { EFFORT_TRACKS, type EffortTrack } from "@/lib/domain/effort";
+import { EFFORT_TRACKS, laneTrack, type EffortLaneKey, type EffortTrack } from "@/lib/domain/effort";
 import type { Person } from "@/lib/domain/types";
 
 /**
@@ -58,6 +58,15 @@ export function evidenceTracksFor(viewer: { email: string; role: "editor" | "lei
   const email = viewer.email.trim().toLowerCase();
   const matches = people.filter((p) => p.email && p.email.trim().toLowerCase() === email);
   return EFFORT_TRACKS.filter((track) => matches.some((p) => evidenceTracksByRole(p).includes(track)));
+}
+
+/**
+ * Faixa da estimativa que a pessoa altera: Design e Engenharia (inclusive a de cada squad) pela
+ * frente permitida; o esforço de Fernando Rodrigues, só editores.
+ */
+export function canUseLane(key: EffortLaneKey, tracks: readonly EffortTrack[], isEditor: boolean): boolean {
+  const track = laneTrack(key);
+  return track ? tracks.includes(track) : isEditor;
 }
 
 /* ------------------------------ Roadmap 2026 ------------------------------ */

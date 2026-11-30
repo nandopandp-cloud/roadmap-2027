@@ -8,7 +8,6 @@ import {
   ACCESS_LEVELS,
   DISCIPLINES,
   EFFORT_START_MODES,
-  EFFORT_TRACKS,
   DOCUMENT_KINDS,
   DOCUMENT_STATUSES,
   ILLUSTRATIONS,
@@ -34,6 +33,7 @@ import {
 } from "@/lib/domain/constants";
 import { parseGithubBranch, parseGithubRepo, sameGithubRepo } from "@/lib/domain/github";
 import { DOCUMENT_EXTENSIONS, PROTOTYPE_EXTENSIONS, isHttpUrl, isSafeRepoPath } from "@/lib/validation/paths";
+import { isLaneKey } from "@/lib/domain/effort";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_PARTS, ATTACHMENTS_PER_TRACK, attachmentTypeOf } from "@/lib/domain/effort-attachments";
 
 // Mensagens padrão de validação em português.
@@ -207,9 +207,20 @@ export const effortEstimateSchema = z
   })
   .transform((v) => ({ ...v, startDate: v.startMode === "date" ? v.startDate : "" }));
 
+/** Engenharia dividida por squad (iniciativas com 2+ squads de engenharia): id do squad → estimativa. */
+const squadEstimates = z
+  .record(localId, effortEstimateSchema)
+  .default({})
+  .refine((v) => Object.keys(v).length <= 20, "No máximo 20 squads.");
+
 export const initiativeEffortSchema = z.object({
   design: effortEstimateSchema.nullable().default(null),
+  /** Engenharia única (iniciativas de um squad; nas divididas, só a estimativa anterior à divisão). */
   engineering: effortEstimateSchema.nullable().default(null),
+  squads: squadEstimates,
+  /** Esforço de Fernando Rodrigues: opcional, habilitado por iniciativa. */
+  fernandoEnabled: z.boolean().default(false),
+  fernando: effortEstimateSchema.nullable().default(null),
 });
 
 const attachmentId = z.string().regex(/^[a-f0-9-]{36}$/, "Identificador inválido.");
@@ -240,18 +251,25 @@ export const effortAttachmentSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Justificativa do esforço: anexos de cada frente, separados. */
+const attachmentList = z.array(effortAttachmentSchema).max(ATTACHMENTS_PER_TRACK).default([]);
+
+/** Justificativa do esforço: anexos de cada frente (e de cada squad de engenharia), separados. */
 export const effortEvidenceSchema = z.object({
-  design: z.array(effortAttachmentSchema).max(ATTACHMENTS_PER_TRACK).default([]),
-  engineering: z.array(effortAttachmentSchema).max(ATTACHMENTS_PER_TRACK).default([]),
+  design: attachmentList,
+  engineering: attachmentList,
+  squads: z.record(localId, z.array(effortAttachmentSchema).max(ATTACHMENTS_PER_TRACK)).default({}),
+  fernando: attachmentList,
 });
+
+/** Faixa da estimativa: "design", "engineering", "squad:<id>" ou "fernando" (ver lib/domain/effort.ts). */
+const effortLane = z.string().refine(isLaneKey, "Frente de esforço inválida.");
 
 /** Novo anexo: link, ou arquivo já enviado em partes (uploadId). */
 export const effortAttachmentInputSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("link"), track: z.enum(EFFORT_TRACKS), url: attachmentUrl }),
+  z.object({ kind: z.literal("link"), lane: effortLane, url: attachmentUrl }),
   z.object({
     kind: z.literal("file"),
-    track: z.enum(EFFORT_TRACKS),
+    lane: effortLane,
     name: attachmentName.refine((v) => !!attachmentTypeOf(v), "Tipo de arquivo não aceito. Envie imagem, PDF, documento, planilha ou apresentação."),
     size: z.number().int().min(1, "O arquivo está vazio.").max(ATTACHMENT_MAX_BYTES, "O arquivo passa de 10 MB."),
     uploadId: attachmentId,
@@ -402,9 +420,9 @@ export const initiativeSchema = initiativeFieldsSchema.extend({
   /** Repositórios do GitHub (editados na aba Repositório do drawer, não no formulário). */
   repositories: z.array(repositoryLinkSchema).max(10).default([]),
   /** Semanas de esforço de Design e Engenharia (editadas no Gantt e na aba Roadmap). */
-  effort: initiativeEffortSchema.default({ design: null, engineering: null }),
+  effort: initiativeEffortSchema.default({ design: null, engineering: null, squads: {}, fernandoEnabled: false, fernando: null }),
   /** Justificativa do esforço: arquivos e links de cada frente (anexados na janela de esforço). */
-  effortEvidence: effortEvidenceSchema.default({ design: [], engineering: [] }),
+  effortEvidence: effortEvidenceSchema.default({ design: [], engineering: [], squads: {}, fernando: [] }),
   /** Posição na coluna do roadmap (quarter); alterada ao arrastar os cards. Não faz parte do formulário. */
   roadmapOrder: z.number().int().min(0).default(0),
 });

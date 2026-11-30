@@ -2,6 +2,7 @@ import { seedContext } from "@/data/seed/context";
 import { seedRoadmap2026 } from "@/data/seed/roadmap-2026";
 import { ILLUSTRATIONS } from "@/lib/domain/constants";
 import { defaultAccess } from "@/lib/domain/access";
+import { EMPTY_EFFORT, EMPTY_EVIDENCE } from "@/lib/domain/effort";
 import { inferDiscipline } from "@/lib/domain/org";
 import { importedItem, ownersFromSheet, trackStatusesFromSheet } from "@/lib/domain/roadmap-2026";
 import { sheetKey } from "@/lib/domain/roadmap-2026-sheet";
@@ -9,7 +10,7 @@ import { eligibleOwners } from "@/lib/domain/org";
 import { defaultRoadmapOrder } from "@/lib/domain/roadmap-order";
 import type { Database, IllustrationKey, Person, PlatformStrategy, ProposalSection, RepositoryLink, Roadmap2026Item, Squad, StrategyContext } from "@/lib/domain/types";
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 /** Ilustrações removidas da biblioteca → equivalentes atuais. */
 const RENAMED_ILLUSTRATIONS: Record<string, IllustrationKey | null> = { cometa: null, lua: null };
@@ -54,6 +55,10 @@ const RENAMED_ILLUSTRATIONS: Record<string, IllustrationKey | null> = { cometa: 
  * v22 → v23: quem criou a iniciativa (creatorId) e quem criou e colaborou em cada documento e
  *            protótipo (authorId, collaboratorIds) — colaboradores de Times & Squads informados no
  *            formulário. Vazios nos registros existentes até o time preencher.
+ * v23 → v24: esforço de Engenharia dividido por squad (effort.squads, effortEvidence.squads) nas
+ *            iniciativas com 2+ squads de engenharia, e o esforço opcional de Fernando Rodrigues
+ *            (effort.fernandoEnabled/fernando, effortEvidence.fernando). Vazios até o time preencher;
+ *            a estimativa única de Engenharia já gravada é mantida.
  */
 export function migrateDatabase(db: Database): { db: Database; changed: boolean } {
   if ((db.schemaVersion ?? 1) >= SCHEMA_VERSION) return { db, changed: false };
@@ -73,8 +78,8 @@ export function migrateDatabase(db: Database): { db: Database; changed: boolean 
       roadmapOrder: raw.roadmapOrder ?? defaultRoadmapOrder(raw),
       repositories: (raw.repositories ?? []).map(migrateRepository),
       upcoming: raw.upcoming ?? false,
-      effort: raw.effort ?? { design: null, engineering: null },
-      effortEvidence: raw.effortEvidence ?? { design: [], engineering: [] },
+      effort: { ...EMPTY_EFFORT, ...raw.effort },
+      effortEvidence: { ...EMPTY_EVIDENCE, ...raw.effortEvidence },
       creatorId: raw.creatorId ?? null,
       documents: raw.documents.map((d) => ({ ...d, authorId: d.authorId ?? null, collaboratorIds: d.collaboratorIds ?? [] })),
       prototypes: raw.prototypes.map((p) => ({ ...p, authorId: p.authorId ?? null, collaboratorIds: p.collaboratorIds ?? [] })),

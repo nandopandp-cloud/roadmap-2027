@@ -1,11 +1,10 @@
 import "server-only";
 import type { z } from "zod";
 import type { Viewer } from "@/lib/auth/session";
-import { EFFORT_TRACKS } from "@/lib/domain/constants";
-import { EFFORT_TRACK_LABEL } from "@/lib/domain/effort";
-import { effortTracksFor } from "@/lib/domain/effort-access";
+import { EFFORT_TRACK_LABEL, EMPTY_EFFORT, EMPTY_EVIDENCE, engineeringSquads, estimateKeys, estimateOf, FERNANDO_NAME, laneLabel, squadOfLane } from "@/lib/domain/effort";
+import { canUseLane, effortTracksFor } from "@/lib/domain/effort-access";
 import { personForEmail } from "@/lib/domain/access";
-import { eligibleOwners, squadNamesOf } from "@/lib/domain/org";
+import { eligibleOwners, squadNamesOf, squadOwners } from "@/lib/domain/org";
 import type { Actor, Database, DocumentDraft, DocumentRef, EffortEstimate, Initiative, InitiativeEffort, InitiativeInput, Platform, StrategyContext } from "@/lib/domain/types";
 import { DOCUMENT_KIND_LABEL, DOCUMENT_STATUS_LABEL, QUARTER_LABEL } from "@/lib/domain/labels";
 import { isPrdReviewer, PrdReviewError, reviewedStatus } from "@/lib/domain/prd-review";
@@ -244,8 +243,8 @@ async function insertInitiative(db: Database, input: InitiativeInput, files: Doc
     history: [...notes.map((n) => historyEntry(n, now, actor)), historyEntry(note, now, actor)],
     roadmapOrder: nextRoadmapOrder(db.initiatives, input.quarter),
     repositories: [],
-    effort: { design: null, engineering: null },
-    effortEvidence: { design: [], engineering: [] },
+    effort: EMPTY_EFFORT,
+    effortEvidence: EMPTY_EVIDENCE,
   };
   db.initiatives.push(initiative);
   return initiative;
@@ -393,27 +392,44 @@ export async function patchPlanning(id: string, data: unknown, viewer: Viewer): 
 }
 
 /**
- * Salva o esforço estimado. Editores alteram as duas frentes; tech leads, só Engenharia;
- * a coordenação de design, só Design (ver lib/domain/effort-access.ts).
+ * Salva o esforço estimado. Editores alteram todas as frentes; tech leads, só Engenharia (a única
+ * ou a de cada squad); a coordenação de design, só Design (ver lib/domain/effort-access.ts). O
+ * esforço de Fernando Rodrigues (opcional) é incluído e alterado só por editores.
  */
 export async function patchEffort(id: string, data: unknown, viewer: Viewer): Promise<Initiative> {
-  const effort = parse(initiativeEffortSchema, data);
+  const parsed = parse(initiativeEffortSchema, data);
+  // Fernando Rodrigues responde pelo próprio esforço: sem campo de responsável; retirado = sem estimativa.
+  const effort: InitiativeEffort = {
+    ...parsed,
+    fernando: parsed.fernandoEnabled && parsed.fernando ? { ...parsed.fernando, ownerId: null } : null,
+  };
   return getRepository().transaction((db) => {
     const index = db.initiatives.findIndex((i) => i.id === id);
     if (index < 0) throw notFound("Iniciativa");
     const allowed = effortTracksFor(viewer, db.people);
+    const isEditor = viewer.role === "editor";
     if (!allowed.length) {
       throw new DomainError(403, "Só editores, tech leads e a coordenação de design estimam o esforço das iniciativas.");
     }
     const before = db.initiatives[index];
-    const blocked = EFFORT_TRACKS.filter((t) => !allowed.includes(t) && !sameEstimate(before.effort[t], effort[t]));
-    if (blocked.length) {
+    const keys = [...new Set([...estimateKeys(before.effort), ...estimateKeys(effort)])];
+    const blocked = keys.filter((k) => !canUseLane(k, allowed, isEditor) && !sameEstimate(estimateOf(before.effort, k), estimateOf(effort, k)));
+    if (blocked.length || (!isEditor && before.effort.fernandoEnabled !== effort.fernandoEnabled)) {
       const own = allowed.map((t) => EFFORT_TRACK_LABEL[t]).join(" e ");
       throw new DomainError(403, `Seu perfil estima apenas o esforço de ${own}.`);
     }
+    if (!effort.fernandoEnabled && before.effortEvidence.fernando.length) {
+      throw new DomainError(400, `Remova os anexos do esforço de ${FERNANDO_NAME} antes de retirá-lo.`);
+    }
+    // Squads novos na estimativa: só os squads de engenharia das plataformas da iniciativa (2+).
+    const squadsOfInitiative = engineeringSquads(before.platformIds, db.squads);
+    const unknown = Object.keys(effort.squads).filter(
+      (sid) => !before.effort.squads[sid] && (squadsOfInitiative.length < 2 || !squadsOfInitiative.some((s) => s.id === sid)),
+    );
+    if (unknown.length) throw new DomainError(400, "A engenharia só é dividida entre os squads das plataformas da iniciativa.");
     assertEffortOwners(db, effort, before);
     const nameOf = (personId: string) => db.people.find((p) => p.id === personId)?.name ?? "colaborador removido";
-    const changes = describeEffortChanges(before.effort, effort, nameOf);
+    const changes = describeEffortChanges(before.effort, effort, nameOf, (k) => laneLabel(k, db.squads));
     if (!changes.length) return before;
     const now = new Date().toISOString();
     const actor = actorOf(viewer);
@@ -434,15 +450,24 @@ function sameEstimate(a: EffortEstimate | null, b: EffortEstimate | null): boole
   return a.weeks === b.weeks && a.startMode === b.startMode && a.startDate === b.startDate && a.ownerId === b.ownerId;
 }
 
-/** Os responsáveis pelo esforço precisam existir no organograma e, quando mudam, ser dos squads das plataformas da iniciativa. */
+/**
+ * Os responsáveis pelo esforço precisam existir no organograma e, quando mudam, ser dos squads das
+ * plataformas da iniciativa (na engenharia dividida, do próprio squad).
+ */
 function assertEffortOwners(db: Database, effort: InitiativeEffort, before: Initiative) {
   const fields: Record<string, string> = {};
   const eligible = new Set(eligibleOwners(db.people, db.squads, before.platformIds).map((p) => p.id));
-  for (const track of EFFORT_TRACKS) {
-    const ownerId = effort[track]?.ownerId;
-    if (ownerId && !db.people.some((p) => p.id === ownerId)) fields[`${track}.ownerId`] = "O responsável escolhido não existe mais no organograma.";
-    else if (ownerId && ownerId !== before.effort[track]?.ownerId && !eligible.has(ownerId))
-      fields[`${track}.ownerId`] = `Escolha alguém de ${squadNamesOf(db.squads, before.platformIds).join(" ou ")}.`;
+  for (const key of estimateKeys(effort)) {
+    const ownerId = estimateOf(effort, key)?.ownerId;
+    if (!ownerId) continue;
+    const field = squadOfLane(key) !== null ? `squads.${squadOfLane(key)}.ownerId` : `${key}.ownerId`;
+    const squadId = squadOfLane(key);
+    if (!db.people.some((p) => p.id === ownerId)) fields[field] = "O responsável escolhido não existe mais no organograma.";
+    else if (ownerId === estimateOf(before.effort, key)?.ownerId) continue;
+    else if (squadId !== null) {
+      if (!squadOwners(db.people, db.squads, squadId).some((p) => p.id === ownerId))
+        fields[field] = `Escolha alguém do squad ${db.squads.find((s) => s.id === squadId)?.name ?? ""}.`.replace(" .", ".");
+    } else if (!eligible.has(ownerId)) fields[field] = `Escolha alguém de ${squadNamesOf(db.squads, before.platformIds).join(" ou ")}.`;
   }
   if (Object.keys(fields).length) throw new DomainError(400, "Revise o responsável pelo esforço.", fields);
 }

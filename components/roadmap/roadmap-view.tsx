@@ -22,7 +22,7 @@ import { useCanPlan2026, useRoadmap2026 } from "@/lib/client/roadmap-2026";
 import { useToast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/client/api";
 import { useInitiativeSelection } from "@/lib/client/selection";
-import { useCanEdit, useEffortTracks, useEvidenceTracks, useRoadmap } from "@/lib/client/store";
+import { useCanEdit, useEffortTracks, useEvidenceTracks, useIsEffortEditor, useRoadmap } from "@/lib/client/store";
 import {
   activeTracks,
   effectiveStatus,
@@ -125,6 +125,7 @@ export function RoadmapView() {
   const { load, data, reload, openForm } = useRoadmap();
   const canEdit = useCanEdit();
   const effortTracks = useEffortTracks();
+  const effortEditor = useIsEffortEditor();
   const attachTracks = useEvidenceTracks();
   const { selectedId, open } = useInitiativeSelection();
   const {
@@ -489,6 +490,8 @@ export function RoadmapView() {
           onOpen={openInitiative}
           onEditEffort={setEditingEffort}
           people={data.people}
+          squads={data.squads}
+          isEditor={effortEditor}
           fill={fullscreen}
         />
       )}

@@ -3,18 +3,18 @@
 import { AlertTriangle, CheckCircle2, Paperclip, Pencil, Timer } from "lucide-react";
 import { useState } from "react";
 import { DrawerSection, Prose } from "@/components/initiatives/drawer/parts";
-import { EFFORT_TRACK_ICON, EffortDialog } from "@/components/roadmap/effort-dialog";
+import { EFFORT_KIND_ICON, EffortDialog } from "@/components/roadmap/effort-dialog";
 import { JustificationChips } from "@/components/roadmap/effort-justification";
 import { Button } from "@/components/ui/button";
 import { useEffortTracks, useEvidenceTracks, useRoadmap } from "@/lib/client/store";
 import { EFFORT_TONE } from "@/lib/client/tones";
-import { describeEffortStart, EFFORT_TRACK_LABEL, EFFORT_TRACKS, formatWeeks, hasEffort, lastDay, planEffort } from "@/lib/domain/effort";
+import { allEvidence, describeEffortStart, effortLanes, estimateOf, evidenceOf, formatWeeks, hasEffort, lastDay, planEffort } from "@/lib/domain/effort";
 import { QUARTER_LABEL } from "@/lib/domain/labels";
 import type { Initiative } from "@/lib/domain/types";
 
 const fmt = (iso: string) => iso.split("-").reverse().join("/");
 
-/** Aba Roadmap: semanas de Design e Engenharia, com responsáveis e se cabem no quarter. */
+/** Aba Roadmap: semanas de Design, Engenharia (única ou por squad) e Fernando Rodrigues, com responsáveis e se cabem no quarter. */
 export function EffortSection({ initiative: i }: { initiative: Initiative }) {
   const { data } = useRoadmap();
   const canEstimate = useEffortTracks().length > 0;
@@ -23,7 +23,8 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
   const canEdit = canEstimate || canAttach;
   const [editing, setEditing] = useState(false);
   const plan = planEffort(i.effort, i.quarter);
-  const any = hasEffort(i.effort) || EFFORT_TRACKS.some((t) => i.effortEvidence[t].length > 0);
+  const any = hasEffort(i.effort) || allEvidence(i.effortEvidence).length > 0;
+  const lanes = effortLanes(i, data.squads);
   const ownerName = (id: string | null) => (id ? data.people.find((p) => p.id === id)?.name : undefined);
 
   return (
@@ -52,14 +53,15 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
       ) : (
         <>
           <ul className="mt-1 flex flex-col gap-2.5">
-            {EFFORT_TRACKS.map((track) => {
-              const estimate = i.effort[track];
-              const tone = EFFORT_TONE[track];
-              const Icon = EFFORT_TRACK_ICON[track];
-              const placed = plan.tracks.find((t) => t.track === track);
+            {lanes.map((lane) => {
+              const estimate = estimateOf(i.effort, lane.key);
+              const files = evidenceOf(i.effortEvidence, lane.key);
+              const tone = EFFORT_TONE[lane.kind];
+              const Icon = EFFORT_KIND_ICON[lane.kind];
+              const placed = plan.tracks.find((t) => t.key === lane.key);
               const owner = estimate ? ownerName(estimate.ownerId) : undefined;
               return (
-                <li key={track} className="flex items-start gap-3 rounded-xl border border-line px-3 py-2.5">
+                <li key={lane.key} className="flex items-start gap-3 rounded-xl border border-line px-3 py-2.5">
                   <span
                     className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
                     style={estimate ? { background: tone.solid, color: "#fff" } : { background: tone.soft, color: tone.fg }}
@@ -69,19 +71,18 @@ export function EffortSection({ initiative: i }: { initiative: Initiative }) {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-                      <span className="text-[14px] font-extrabold text-navy">{EFFORT_TRACK_LABEL[track]}</span>
+                      <span className="text-[14px] font-extrabold text-navy">{lane.label}</span>
                       <span className="text-[14px] font-extrabold" style={{ color: estimate ? tone.fg : undefined }}>
                         {estimate ? formatWeeks(estimate.weeks) : <span className="font-semibold italic text-subtle">Não estimado</span>}
                       </span>
                     </span>
                     {estimate && (
                       <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">
-                        {owner ? `Responsável: ${owner}` : "Responsável a definir"}
-                        {" · "}
-                        {placed ? `${fmt(placed.start)} a ${fmt(lastDay(placed.end))}` : `começa ${describeEffortStart(track, estimate)}`}
+                        {lane.kind !== "fernando" && (owner ? `Responsável: ${owner} · ` : "Responsável a definir · ")}
+                        {placed ? `${fmt(placed.start)} a ${fmt(lastDay(placed.end))}` : `começa ${describeEffortStart(lane.kind, estimate)}`}
                       </span>
                     )}
-                    {(estimate || i.effortEvidence[track].length > 0) && <JustificationChips items={i.effortEvidence[track]} />}
+                    {(estimate || files.length > 0) && <JustificationChips items={files} />}
                   </span>
                 </li>
               );

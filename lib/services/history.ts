@@ -1,7 +1,7 @@
 import { PRIORITY_LABEL, QUARTER_LABEL, STATUS_LABEL } from "@/lib/domain/labels";
 import { progressOf } from "@/lib/domain/progress";
 import { parseGithubBranch, parseGithubRepo } from "@/lib/domain/github";
-import { describeEffortStart, EFFORT_TRACK_LABEL, EFFORT_TRACKS, formatWeeks } from "@/lib/domain/effort";
+import { describeEffortStart, estimateKeys, estimateOf, FERNANDO_NAME, formatWeeks, laneKind, type EffortLaneKey } from "@/lib/domain/effort";
 import type { Actor, HistoryEntry, Initiative, InitiativeEffort, InitiativeInput, RepositoryLink } from "@/lib/domain/types";
 
 const quarter = (q: Initiative["quarter"]) => (q ? QUARTER_LABEL[q] : "sem quarter");
@@ -125,14 +125,25 @@ export function describeRepositoryChanges(before: RepositoryLink[], after: Repos
   return changes;
 }
 
-/** Mudanças no esforço estimado de Design e Engenharia. `nameOf` resolve o responsável. */
-export function describeEffortChanges(before: InitiativeEffort, after: InitiativeEffort, nameOf: (id: string) => string): string[] {
+/**
+ * Mudanças no esforço estimado (Design, Engenharia — única ou por squad — e Fernando Rodrigues).
+ * `nameOf` resolve o responsável; `labelOf`, o nome da faixa.
+ */
+export function describeEffortChanges(
+  before: InitiativeEffort,
+  after: InitiativeEffort,
+  nameOf: (id: string) => string,
+  labelOf: (key: EffortLaneKey) => string,
+): string[] {
   const changes: string[] = [];
   const owner = (id: string | null) => (id ? nameOf(id) : "a definir");
-  for (const track of EFFORT_TRACKS) {
-    const label = EFFORT_TRACK_LABEL[track];
-    const prev = before[track];
-    const next = after[track];
+  if (!before.fernandoEnabled && after.fernandoEnabled) changes.push(`Esforço de ${FERNANDO_NAME} incluído na estimativa.`);
+  const keys = [...new Set([...estimateKeys(before), ...estimateKeys(after)])];
+  for (const key of keys) {
+    const label = labelOf(key);
+    const track = laneKind(key);
+    const prev = estimateOf(before, key);
+    const next = estimateOf(after, key);
     if (!prev && !next) continue;
     if (!next) {
       changes.push(`Estimativa de esforço de ${label} removida (era ${formatWeeks(prev!.weeks)}).`);
@@ -149,6 +160,7 @@ export function describeEffortChanges(before: InitiativeEffort, after: Initiativ
     if (prevStart !== nextStart) changes.push(`Início do esforço de ${label} alterado: ${nextStart} (antes: ${prevStart}).`);
     if (prev.ownerId !== next.ownerId) changes.push(`Responsável pelo esforço de ${label}: ${owner(next.ownerId)} (antes: ${owner(prev.ownerId)}).`);
   }
+  if (before.fernandoEnabled && !after.fernandoEnabled) changes.push(`Esforço de ${FERNANDO_NAME} retirado da estimativa.`);
   return changes;
 }
 

@@ -1,8 +1,8 @@
 import "server-only";
 import type { z } from "zod";
 import type { Viewer } from "@/lib/auth/session";
-import { EFFORT_TRACK_LABEL, EFFORT_TRACKS, type EffortTrack } from "@/lib/domain/effort";
-import { evidenceTracksFor } from "@/lib/domain/effort-access";
+import { allEvidence, EFFORT_TRACK_LABEL, engineeringSquads, evidenceOf, FERNANDO_NAME, laneKeysWithData, laneLabel, squadOfLane, withEvidence, type EffortLaneKey } from "@/lib/domain/effort";
+import { canUseLane, evidenceTracksFor } from "@/lib/domain/effort-access";
 import {
   ATTACHMENT_CHUNK_BYTES,
   ATTACHMENT_MAX_PARTS,
@@ -10,7 +10,7 @@ import {
   attachmentTypeOf,
   linkName,
 } from "@/lib/domain/effort-attachments";
-import type { EffortAttachment, Initiative } from "@/lib/domain/types";
+import type { Database, EffortAttachment, Initiative } from "@/lib/domain/types";
 import { getAttachmentStore, getRepository, storageKind } from "@/lib/repositories";
 import type { StoredAttachment } from "@/lib/repositories/attachments";
 import { READ_ONLY_MESSAGE } from "@/lib/repositories/json-file-repository";
@@ -21,7 +21,8 @@ import { effortAttachmentInputSchema, fieldErrors } from "@/lib/validation/schem
 /**
  * Justificativa do esforço: arquivos e links de cada frente. Cada time cuida da sua:
  * quem tem a função Design no organograma anexa e remove os de Design; a função
- * Engenharia, os de Engenharia; editores, os dois (lib/domain/effort-access.ts).
+ * Engenharia, os de Engenharia (a única e a de cada squad); editores, todos — inclusive os do
+ * esforço de Fernando Rodrigues, só deles (lib/domain/effort-access.ts).
  * Todos que consultam o roadmap veem e baixam tudo.
  */
 
@@ -45,13 +46,22 @@ async function guardStorage<T>(fn: () => Promise<T>): Promise<T> {
 
 const NO_TRACK = "Só os times de design e de engenharia (e os editores) anexam a justificativa do esforço. Confira sua função e seu e-mail em Times & Squads.";
 
-function assertTrack(viewer: Viewer, people: Parameters<typeof evidenceTracksFor>[1], track: EffortTrack) {
+function assertLane(viewer: Viewer, people: Parameters<typeof evidenceTracksFor>[1], lane: EffortLaneKey) {
   const allowed = evidenceTracksFor(viewer, people);
   if (!allowed.length) throw new DomainError(403, NO_TRACK);
-  if (!allowed.includes(track)) {
+  if (!canUseLane(lane, allowed, viewer.role === "editor")) {
+    if (lane === "fernando") throw new DomainError(403, `Só editores anexam a justificativa do esforço de ${FERNANDO_NAME}.`);
     const own = allowed.map((t) => EFFORT_TRACK_LABEL[t]).join(" e ");
     throw new DomainError(403, `Seu time anexa e remove apenas a justificativa de ${own}.`);
   }
+}
+
+/** Squad da faixa precisa ser de engenharia da iniciativa (ou já ter dados nela). */
+function assertLaneExists(db: Database, initiative: Initiative, lane: EffortLaneKey) {
+  const squadId = squadOfLane(lane);
+  if (squadId === null || laneKeysWithData(initiative.effort, initiative.effortEvidence).includes(lane)) return;
+  const squads = engineeringSquads(initiative.platformIds, db.squads);
+  if (squads.length < 2 || !squads.some((s) => s.id === squadId)) throw new DomainError(400, "Squad fora da iniciativa.");
 }
 
 /** Quem não é editor fica identificado no histórico (como na estimativa). */
@@ -77,8 +87,9 @@ export async function addEffortAttachment(id: string, data: unknown, viewer: Vie
   const current = await getRepository().read();
   const target = current.initiatives.find((i) => i.id === id);
   if (!target) throw notFound("Iniciativa");
-  assertTrack(viewer, current.people, input.track);
-  if (target.effortEvidence[input.track].length >= ATTACHMENTS_PER_TRACK) {
+  assertLane(viewer, current.people, input.lane);
+  assertLaneExists(current, target, input.lane);
+  if (evidenceOf(target.effortEvidence, input.lane).length >= ATTACHMENTS_PER_TRACK) {
     throw new DomainError(400, `Cada frente aceita até ${ATTACHMENTS_PER_TRACK} anexos. Remova algum antes de anexar outro.`);
   }
 
@@ -104,17 +115,17 @@ export async function addEffortAttachment(id: string, data: unknown, viewer: Vie
     return await getRepository().transaction((db) => {
       const index = db.initiatives.findIndex((i) => i.id === id);
       if (index < 0) throw notFound("Iniciativa");
-      assertTrack(viewer, db.people, input.track);
+      assertLane(viewer, db.people, input.lane);
       const before = db.initiatives[index];
-      const list = before.effortEvidence[input.track];
+      const list = evidenceOf(before.effortEvidence, input.lane);
       if (list.length >= ATTACHMENTS_PER_TRACK) throw new DomainError(400, `Cada frente aceita até ${ATTACHMENTS_PER_TRACK} anexos.`);
       const what = attachment.kind === "file" ? `Arquivo "${attachment.name}"` : `Link ${attachment.name}`;
       const updated: Initiative = {
         ...before,
-        effortEvidence: { ...before.effortEvidence, [input.track]: [...list, attachment] },
+        effortEvidence: withEvidence(before.effortEvidence, input.lane, [...list, attachment]),
         updatedAt: now,
         history: [
-          historyEntry(`${what} anexado à justificativa de ${EFFORT_TRACK_LABEL[input.track]}.`, now, actorOf(viewer)),
+          historyEntry(`${what} anexado à justificativa de ${laneLabel(input.lane, db.squads)}.`, now, actorOf(viewer)),
           ...before.history,
         ].slice(0, 200),
       };
@@ -135,17 +146,17 @@ export async function removeEffortAttachment(id: string, attachmentId: string, v
     const index = db.initiatives.findIndex((i) => i.id === id);
     if (index < 0) throw notFound("Iniciativa");
     const before = db.initiatives[index];
-    const track = EFFORT_TRACKS.find((t) => before.effortEvidence[t].some((a) => a.id === attachmentId));
-    if (!track) throw notFound("Anexo");
-    assertTrack(viewer, db.people, track);
-    removed = before.effortEvidence[track].find((a) => a.id === attachmentId);
+    const lane = laneKeysWithData(before.effort, before.effortEvidence).find((k) => evidenceOf(before.effortEvidence, k).some((a) => a.id === attachmentId));
+    if (!lane) throw notFound("Anexo");
+    assertLane(viewer, db.people, lane);
+    removed = evidenceOf(before.effortEvidence, lane).find((a) => a.id === attachmentId);
     const now = new Date().toISOString();
     const what = removed?.kind === "file" ? `Arquivo "${removed.name}"` : `Link ${removed?.name}`;
     const next: Initiative = {
       ...before,
-      effortEvidence: { ...before.effortEvidence, [track]: before.effortEvidence[track].filter((a) => a.id !== attachmentId) },
+      effortEvidence: withEvidence(before.effortEvidence, lane, evidenceOf(before.effortEvidence, lane).filter((a) => a.id !== attachmentId)),
       updatedAt: now,
-      history: [historyEntry(`${what} removido da justificativa de ${EFFORT_TRACK_LABEL[track]}.`, now, actorOf(viewer)), ...before.history].slice(
+      history: [historyEntry(`${what} removido da justificativa de ${laneLabel(lane, db.squads)}.`, now, actorOf(viewer)), ...before.history].slice(
         0,
         200,
       ),
@@ -160,7 +171,7 @@ export async function removeEffortAttachment(id: string, attachmentId: string, v
 /** Apaga os arquivos de uma iniciativa excluída. */
 export async function discardEvidenceFiles(initiative: Initiative): Promise<void> {
   const store = getAttachmentStore();
-  const files = EFFORT_TRACKS.flatMap((t) => initiative.effortEvidence[t]).filter((a) => a.kind === "file");
+  const files = allEvidence(initiative.effortEvidence).filter((a) => a.kind === "file");
   await Promise.all(files.map((a) => store.remove(a.id).catch(() => undefined)));
 }
 

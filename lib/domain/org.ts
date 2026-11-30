@@ -137,6 +137,12 @@ export function eligibleOwners<P extends Person>(people: P[], squads: Squad[], p
   return people.filter((p) => relatedSquads(p, squads).length === 0 || relatedSquads(p, squadsOfPlatforms).length > 0);
 }
 
+/** Quem responde pelo esforço de um squad: integrantes e lideranças dele, e quem não está em squad nenhum. */
+export function squadOwners<P extends Person>(people: P[], squads: Squad[], squadId: string): P[] {
+  const squad = squads.filter((s) => s.id === squadId);
+  return people.filter((p) => relatedSquads(p, squads).length === 0 || relatedSquads(p, squad).length > 0);
+}
+
 /** Nomes dos squads que assumem as plataformas (mensagens de validação). */
 export const squadNamesOf = (squads: Squad[], platformIds: string[]) =>
   squads.filter((s) => s.platformIds.some((p) => platformIds.includes(p))).map((s) => s.name);

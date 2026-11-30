@@ -18,6 +18,7 @@ Instruções permanentes para trabalhar neste repositório. Leia o [README](READ
 - **Criador e colaboradores**: `creatorId` (iniciativa) e `authorId`/`collaboratorIds` (documentos e protótipos) são ids de colaboradores de Times & Squads, escolhidos no formulário e validados no servidor (`assertReferences`); são diferentes da autoria do registro (`createdBy`). Não aceitar nomes em texto livre.
 - **Revisão de PRDs e alertas**: PRD de quem não está em `PRD_REVIEWER_EMAILS` entra em revisão e só quem revisa aprova (`reviewedStatus`); alterações dessas pessoas em iniciativas e PRDs disparam `alertChange` (e-mail via Resend, depois da resposta). Novas ações de alteração de iniciativa/PRD devem seguir as duas regras.
 - Iniciativas transversais (2+ plataformas) são **um único registro**; marcos em outros quarters aparecem no roadmap ligados ao mesmo ID.
+- **Esforço estimado** (Gantt 2027 e aba Roadmap) é organizado em faixas (`effortLanes`, `lib/domain/effort.ts`): Design; Engenharia única ou, quando a iniciativa envolve 2+ squads de engenharia (squads das plataformas dela, sempre derivados), uma faixa por squad (`effort.squads`, `effortEvidence.squads`), cada uma com semanas, responsável do próprio squad e justificativa; e o **esforço de Fernando Rodrigues**, opcional por iniciativa (`fernandoEnabled`/`fernando`), incluído, estimado e justificado só por editores (`canUseLane`). Faixas de squad seguem a permissão de Engenharia.
 
 ## Identidade visual
 

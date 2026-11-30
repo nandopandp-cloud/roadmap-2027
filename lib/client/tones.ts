@@ -96,6 +96,7 @@ export const DISCIPLINE_TONE: Record<Discipline, Tone> = {
 export const EFFORT_TONE = {
   design: { soft: "#FCE9F3", fg: "#9B1F5F", solid: "#C2307F", line: "#E7A3C6" },
   engineering: { soft: "#E6EEFD", fg: "#1D4FB8", solid: "#2160D9", line: "#A6C0F2" },
+  fernando: { soft: "#E3F6F3", fg: "#00665E", solid: "#00796F", line: "#8FD3CB" },
 } as const;
 
 /**

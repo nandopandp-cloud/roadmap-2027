@@ -1,16 +1,29 @@
 "use client";
 
-import { AlertTriangle, Code2, GitFork, Paperclip, PenTool, Plus } from "lucide-react";
+import { AlertTriangle, GitFork, Paperclip, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Avatar } from "@/components/org/avatar";
+import { EFFORT_KIND_ICON } from "@/components/roadmap/effort-dialog";
 import { Skeleton } from "@/components/ui/feedback";
 import { cn, plural } from "@/lib/client/cn";
 import { EFFORT_TONE, STATUS_TONE } from "@/lib/client/tones";
 import { QUARTERS, ROADMAP_YEAR } from "@/lib/domain/constants";
-import { EFFORT_TRACK_LABEL, EFFORT_TRACKS, formatWeeks, formatWeeksShort, lastDay, planEffort, quarterEndDate, type EffortTrack } from "@/lib/domain/effort";
+import { canUseLane } from "@/lib/domain/effort-access";
+import {
+  effortLanes,
+  fernandoPerson,
+  formatWeeks,
+  formatWeeksShort,
+  lastDay,
+  laneLabel,
+  planEffort,
+  quarterEndDate,
+  type EffortLane,
+  type EffortTrack,
+} from "@/lib/domain/effort";
 import { QUARTER_LABEL, STATUS_LABEL } from "@/lib/domain/labels";
 import { progressOf } from "@/lib/domain/progress";
-import type { Initiative, Milestone, Person, Quarter } from "@/lib/domain/types";
+import type { Initiative, Milestone, Person, Quarter, Squad } from "@/lib/domain/types";
 
 const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 const ROW = "grid grid-cols-[200px_minmax(0,1fr)] sm:grid-cols-[290px_minmax(0,1fr)]";
@@ -38,16 +51,19 @@ const formatDate = (date: string) => date.split("-").reverse().join("/");
 /** Posição de uma data limitada ao ano do roadmap (esforço que passa de dezembro para no fim). */
 const clampedPosition = (date: string) => datePosition(date) ?? (Number(date.slice(0, 4)) > ROADMAP_YEAR ? 100 : 0);
 
-const TRACK_ICON: Record<EffortTrack, typeof PenTool> = { design: PenTool, engineering: Code2 };
-/** Faixas (px a partir do topo da linha). */
-const LANE_TOP: Record<EffortTrack, number> = { design: 48, engineering: 76 };
+/** Faixas de esforço: topo da primeira e distância entre elas (px a partir do topo da linha). */
+const LANE_TOP = 48;
+const LANE_STEP = 28;
+const laneTop = (index: number) => LANE_TOP + index * LANE_STEP;
 
 /**
- * Barras de esforço de Design e Engenharia, sob a barra do quarter. Para quem edita, as barras e
- * os espaços "não estimado" abrem a estimativa.
+ * Barras de esforço (Design, Engenharia — única ou uma por squad — e Fernando Rodrigues), sob a
+ * barra do quarter. Para quem edita, as barras e os espaços "não estimado" abrem a estimativa.
  */
 function EffortLanes({
   initiative: i,
+  lanes,
+  isEditor,
   effortTracks,
   attachTracks,
   onEdit,
@@ -55,6 +71,9 @@ function EffortLanes({
   people,
 }: {
   initiative: Initiative;
+  lanes: EffortLane[];
+  /** Editores incluem e estimam o esforço de Fernando Rodrigues. */
+  isEditor: boolean;
   /** Colaboradores de Times & Squads (avatar do responsável de cada frente). */
   people: Person[];
   /** Frentes que a pessoa conectada pode estimar (vazio = só consulta). */
@@ -80,7 +99,7 @@ function EffortLanes({
         onClick={onEdit}
         aria-label={canEstimate ? `Estimar esforço de design e engenharia de ${i.title}` : `Anexar justificativa do esforço de ${i.title}`}
         className="pointer-events-auto absolute flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-md border border-dashed border-[#c5cfe4] bg-surface/80 px-2.5 text-[11.5px] font-bold text-muted transition-colors hover:border-violet hover:bg-brand-soft hover:text-brand"
-        style={{ top: LANE_TOP.design, left: `calc(${qStart}% + 4px)` }}
+        style={{ top: LANE_TOP, left: `calc(${qStart}% + 4px)` }}
       >
         {canEstimate ? <Plus size={13} aria-hidden /> : <Paperclip size={13} aria-hidden />} {canEstimate ? "Estimar esforço" : "Anexar justificativa"}
       </button>
@@ -93,40 +112,43 @@ function EffortLanes({
         <span
           aria-hidden
           className="absolute border-l-2 border-dashed border-[#e08a1e]"
-          style={{ left: `${qEnd}%`, top: LANE_TOP.design - 4, height: 60 }}
+          style={{ left: `${qEnd}%`, top: LANE_TOP - 4, height: lanes.length * LANE_STEP + 4 }}
         />
       )}
-      {EFFORT_TRACKS.map((track) => {
-        const tone = EFFORT_TONE[track];
-        const placed = plan.tracks.find((t) => t.track === track);
-        const Icon = TRACK_ICON[track];
+      {lanes.map((lane, index) => {
+        const { key: track, label: laneName } = lane;
+        const tone = EFFORT_TONE[lane.kind];
+        const placed = plan.tracks.find((t) => t.key === track);
+        const Icon = EFFORT_KIND_ICON[lane.kind];
         const Tag = canEdit ? "button" : "span";
+        const top = laneTop(index);
         if (!placed) {
           // Frente vazia: só vira atalho para quem pode estimá-la.
-          const editable = effortTracks.includes(track);
+          const editable = canUseLane(track, effortTracks, isEditor);
           const Slot = editable ? "button" : "span";
           // Frente sem estimativa: espaço tracejado onde a barra apareceria.
-          const designEnd = plan.tracks.find((t) => t.track === "design")?.end;
-          const left = track === "engineering" && designEnd ? clampedPosition(designEnd) : (qStart ?? clampedPosition(plan.start!));
+          const designEnd = plan.tracks.find((t) => t.key === "design")?.end;
+          const left = lane.kind === "engineering" && designEnd ? clampedPosition(designEnd) : (qStart ?? clampedPosition(plan.start!));
           return (
             <Slot
               key={track}
-              {...(editable ? { type: "button" as const, onClick: onEdit, "aria-label": `Estimar esforço de ${EFFORT_TRACK_LABEL[track]} de ${i.title}` } : {})}
+              {...(editable ? { type: "button" as const, onClick: onEdit, "aria-label": `Estimar esforço de ${laneName} de ${i.title}` } : {})}
               className={cn(
                 "absolute flex h-[22px] items-center gap-1 whitespace-nowrap rounded-md border border-dashed bg-surface/80 px-2 text-[11px] font-bold",
                 editable && "pointer-events-auto transition-colors hover:bg-surface",
               )}
-              style={{ top: LANE_TOP[track], left: `calc(${left}% + 4px)`, borderColor: tone.line, color: tone.fg }}
+              style={{ top, left: `calc(${left}% + 4px)`, borderColor: tone.line, color: tone.fg }}
             >
               {editable && <Plus size={12} aria-hidden />}
-              {EFFORT_TRACK_LABEL[track]} não estimado
+              {laneName} não estimado
             </Slot>
           );
         }
         const left = clampedPosition(placed.start);
         const width = clampedPosition(placed.end) - left;
-        const label = `${EFFORT_TRACK_LABEL[track]} · ${formatWeeksShort(placed.estimate.weeks)}`;
-        const owner = placed.estimate.ownerId ? people.find((p) => p.id === placed.estimate.ownerId) : undefined;
+        const label = `${laneName} · ${formatWeeksShort(placed.estimate.weeks)}`;
+        const owner =
+          lane.kind === "fernando" ? fernandoPerson(people) : placed.estimate.ownerId ? people.find((p) => p.id === placed.estimate.ownerId) : undefined;
         const ownerText = owner ? ` · responsável: ${owner.name}` : "";
         // Rótulo (e avatar do responsável) que não cabe na barra vai ao lado (à esquerda, quando a barra chega ao fim do ano).
         const narrow = (width / 100) * timelineWidth < label.length * 5.6 + 26 + (owner ? 22 : 0);
@@ -135,13 +157,13 @@ function EffortLanes({
           <Tag
             key={track}
             {...(canEdit ? { type: "button" as const, onClick: onEdit } : {})}
-            title={`${EFFORT_TRACK_LABEL[track]}: ${formatWeeks(placed.estimate.weeks)} (${formatDate(placed.start)} a ${formatDate(lastDay(placed.end))})${ownerText}${canEdit ? (canEstimate ? " — clique para editar" : " — clique para ver e anexar a justificativa") : ""}`}
-            aria-label={canEdit ? `${canEstimate ? "Editar esforço" : "Esforço e justificativa"} de ${EFFORT_TRACK_LABEL[track]} de ${i.title}: ${formatWeeks(placed.estimate.weeks)}${ownerText}` : undefined}
+            title={`${laneName}: ${formatWeeks(placed.estimate.weeks)} (${formatDate(placed.start)} a ${formatDate(lastDay(placed.end))})${ownerText}${canEdit ? (canEstimate ? " — clique para editar" : " — clique para ver e anexar a justificativa") : ""}`}
+            aria-label={canEdit ? `${canEstimate ? "Editar esforço" : "Esforço e justificativa"} de ${laneName} de ${i.title}: ${formatWeeks(placed.estimate.weeks)}${ownerText}` : undefined}
             className={cn(
               "absolute flex h-[22px] items-center rounded-md text-[11.5px] font-extrabold text-white shadow-[0_2px_6px_rgba(23,27,77,0.16)]",
               canEdit && "pointer-events-auto transition-[filter,box-shadow] hover:brightness-110 hover:shadow-[0_4px_12px_rgba(23,27,77,0.22)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet",
             )}
-            style={{ top: LANE_TOP[track], left: `${left}%`, width: `max(${width}%, 10px)`, background: tone.solid }}
+            style={{ top, left: `${left}%`, width: `max(${width}%, 10px)`, background: tone.solid }}
           >
             {!narrow && (
               <span className={cn("flex min-w-0 flex-1 items-center gap-1 pl-2", owner ? "pr-px" : "pr-2")}>
@@ -167,7 +189,7 @@ function EffortLanes({
       {plan.overflowWeeks > 0 && plan.end && qEnd < 99 && (
         <span
           className="absolute flex h-[18px] items-center gap-1 whitespace-nowrap rounded-full bg-[#fff1df] px-1.5 text-[10.5px] font-extrabold text-[#8a4b00] ring-1 ring-[#f3c58a]"
-          style={{ left: `calc(${qEnd}% + 6px)`, top: LANE_TOP.design + 2 }}
+          style={{ left: `calc(${qEnd}% + 6px)`, top: LANE_TOP + 2 }}
         >
           <AlertTriangle size={11} aria-hidden />+{formatWeeksShort(plan.overflowWeeks)}
         </span>
@@ -208,9 +230,13 @@ function GanttRow({
   onEditEffort,
   timelineWidth,
   people,
+  squads,
+  isEditor,
 }: {
   initiative: Initiative;
   people: Person[];
+  squads: Squad[];
+  isEditor: boolean;
   showMilestones: boolean;
   showEffort: boolean;
   timelineWidth: number;
@@ -222,10 +248,11 @@ function GanttRow({
 }) {
   const plan = planEffort(i.effort, i.quarter);
   const canEdit = effortTracks.length > 0 || attachTracks.length > 0;
-  // Com esforço visível, a linha ganha as faixas de Design e Engenharia; os marcos descem.
+  // Com esforço visível, a linha ganha uma faixa por frente (Design, Engenharia ou cada squad, Fernando); os marcos descem.
+  const effortLaneList = effortLanes(i, squads);
   const lanes = showEffort && (plan.tracks.length > 0 || (canEdit && !!i.quarter));
-  const markTop = lanes ? 116 : 52;
-  const rowHeight = lanes ? 132 : 72;
+  const markTop = lanes ? laneTop(effortLaneList.length - 1) + 40 : 52;
+  const rowHeight = markTop + 16;
   const progress = progressOf(i.phases);
   const tone = STATUS_TONE[i.status];
   const marks = showMilestones ? placeMilestones(i.milestones) : [];
@@ -241,7 +268,7 @@ function GanttRow({
     progress === null ? "sem etapas definidas" : `${progress}% concluído`,
     marks.length ? plural(marks.length, "marco", "marcos") : "",
     i.dependsOn.length ? `depende de ${i.dependsOn.join(", ")}` : "",
-    ...plan.tracks.map((t) => `${EFFORT_TRACK_LABEL[t.track]}: ${formatWeeks(t.estimate.weeks)}`),
+    ...plan.tracks.map((t) => `${laneLabel(t.key, squads)}: ${formatWeeks(t.estimate.weeks)}`),
     plan.overflowWeeks ? `ultrapassa o quarter em ${formatWeeks(plan.overflowWeeks)}` : "",
   ]
     .filter(Boolean)
@@ -326,7 +353,16 @@ function GanttRow({
         <div aria-hidden={!canEdit} className={cn(ROW, "pointer-events-none absolute inset-0")}>
           <span />
           <span className="relative block">
-            <EffortLanes initiative={i} effortTracks={effortTracks} attachTracks={attachTracks} onEdit={onEditEffort} timelineWidth={timelineWidth} people={people} />
+            <EffortLanes
+              initiative={i}
+              lanes={effortLaneList}
+              isEditor={isEditor}
+              effortTracks={effortTracks}
+              attachTracks={attachTracks}
+              onEdit={onEditEffort}
+              timelineWidth={timelineWidth}
+              people={people}
+            />
           </span>
         </div>
       )}
@@ -345,11 +381,17 @@ export function RoadmapGantt({
   onOpen,
   onEditEffort,
   people,
+  squads,
+  isEditor,
   fill = false,
 }: {
   showEffort: boolean;
   /** Colaboradores de Times & Squads (avatar do responsável pelo esforço). */
   people: Person[];
+  /** Squads de Times & Squads (engenharia dividida por squad). */
+  squads: Squad[];
+  /** Editores incluem e estimam o esforço de Fernando Rodrigues. */
+  isEditor: boolean;
   /** Tela cheia: limita a altura à janela, rola por dentro e fixa o cabeçalho dos meses. */
   fill?: boolean;
   /** Frentes de esforço que a pessoa conectada pode estimar. */
@@ -390,6 +432,8 @@ export function RoadmapGantt({
       onEditEffort={() => onEditEffort(i.id)}
       timelineWidth={timelineWidth}
       people={people}
+      squads={squads}
+      isEditor={isEditor}
     />
   );
 

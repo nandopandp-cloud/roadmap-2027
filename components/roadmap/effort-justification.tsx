@@ -9,7 +9,7 @@ import { ApiError } from "@/lib/client/api";
 import { cn } from "@/lib/client/cn";
 import { useRoadmap } from "@/lib/client/store";
 import { EFFORT_TONE } from "@/lib/client/tones";
-import { EFFORT_TRACK_LABEL, type EffortTrack } from "@/lib/domain/effort";
+import { evidenceOf, type EffortLane, type EffortLaneKind } from "@/lib/domain/effort";
 import {
   ATTACHMENT_ACCEPT,
   ATTACHMENTS_PER_TRACK,
@@ -101,9 +101,10 @@ function AttachmentRow({ item, onRemove }: { item: EffortAttachment; onRemove?: 
   );
 }
 
-const ATTACH_HINT: Record<EffortTrack, string> = {
+const ATTACH_HINT: Record<EffortLaneKind, string> = {
   design: "Telas, fluxos, protótipos no Figma, benchmarks.",
   engineering: "Diagramas de arquitetura, especificações técnicas, planilhas de estimativa.",
+  fernando: "Documentos que embasam as semanas de esforço dedicadas.",
 };
 
 type Pending = { key: string; name: string; progress: number };
@@ -112,12 +113,12 @@ type Pending = { key: string; name: string; progress: number };
  * Justificativa de uma frente de esforço: documentos e links que embasam as semanas
  * estimadas. Cada anexo é salvo assim que enviado (independente do botão Salvar).
  */
-export function EffortJustification({ initiative: initial, track, readOnly = false }: { initiative: Initiative; track: EffortTrack; readOnly?: boolean }) {
+export function EffortJustification({ initiative: initial, lane, readOnly = false }: { initiative: Initiative; lane: EffortLane; readOnly?: boolean }) {
   const { data, uploadEffortFile, addEffortLink, removeEffortAttachment } = useRoadmap();
   const initiative = data.initiatives.find((i) => i.id === initial.id) ?? initial;
-  const items = initiative.effortEvidence[track];
-  const label = EFFORT_TRACK_LABEL[track];
-  const tone = EFFORT_TONE[track];
+  const items = evidenceOf(initiative.effortEvidence, lane.key);
+  const label = lane.label;
+  const tone = EFFORT_TONE[lane.kind];
   const notify = useToast();
   const confirm = useConfirm();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -135,7 +136,7 @@ export function EffortJustification({ initiative: initial, track, readOnly = fal
       const key = crypto.randomUUID();
       setPending((p) => [...p, { key, name: file.name, progress: 0 }]);
       try {
-        await uploadEffortFile(initiative.id, track, file, (progress) =>
+        await uploadEffortFile(initiative.id, lane.key, file, (progress) =>
           setPending((p) => p.map((x) => (x.key === key ? { ...x, progress } : x))),
         );
         notify("success", `"${file.name}" anexado à justificativa de ${label}.`);
@@ -155,7 +156,7 @@ export function EffortJustification({ initiative: initial, track, readOnly = fal
     }
     setSavingLink(true);
     try {
-      await addEffortLink(initiative.id, track, url);
+      await addEffortLink(initiative.id, lane.key, url);
       notify("success", `Link anexado à justificativa de ${label}.`);
       setLink("");
       setLinkOpen(false);
@@ -262,7 +263,7 @@ export function EffortJustification({ initiative: initial, track, readOnly = fal
               )}
             </span>
             <span className="text-[12px] text-muted">Imagem, PDF, Word, planilha, apresentação ou Figma · até 10 MB cada</span>
-            <span className="text-[12px] text-subtle">{ATTACH_HINT[track]}</span>
+            <span className="text-[12px] text-subtle">{ATTACH_HINT[lane.kind]}</span>
           </button>
 
           {linkOpen ? (

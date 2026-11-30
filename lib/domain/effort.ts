@@ -1,14 +1,151 @@
 import { EFFORT_TRACKS, QUARTERS, ROADMAP_YEAR } from "@/lib/domain/constants";
-import type { EffortEstimate, InitiativeEffort, Quarter } from "@/lib/domain/types";
+import type { EffortAttachment, EffortEstimate, EffortEvidence, InitiativeEffort, Person, Quarter, Squad } from "@/lib/domain/types";
 
 export { EFFORT_TRACKS };
+/** Frentes de permissão (quem estima/anexa pelo cargo): Design e Engenharia. */
 export type EffortTrack = (typeof EFFORT_TRACKS)[number];
 
 export const EFFORT_TRACK_LABEL: Record<EffortTrack, string> = { design: "Design", engineering: "Engenharia" };
 /** Função no organograma de quem responde por cada frente. */
 export const EFFORT_TRACK_DISCIPLINE = { design: "design", engineering: "engenharia" } as const;
 
-export const EMPTY_EFFORT: InitiativeEffort = { design: null, engineering: null };
+/** Esforço opcional de Fernando Rodrigues (habilitado por iniciativa). */
+export const FERNANDO_NAME = "Fernando Rodrigues";
+
+export const EMPTY_EFFORT: InitiativeEffort = { design: null, engineering: null, squads: {}, fernandoEnabled: false, fernando: null };
+export const EMPTY_EVIDENCE: EffortEvidence = { design: [], engineering: [], squads: {}, fernando: [] };
+
+/* ------------------------------ Frentes da estimativa ------------------------------ */
+
+/**
+ * Frente da estimativa (uma faixa no Gantt): Design; Engenharia — única ou, quando a iniciativa
+ * envolve 2+ squads de engenharia, uma por squad; e o esforço de Fernando Rodrigues, quando habilitado.
+ * Chave: "design", "engineering", "squad:<id do squad>" ou "fernando".
+ */
+export type EffortLaneKind = "design" | "engineering" | "fernando";
+export type EffortLaneKey = "design" | "engineering" | "fernando" | `squad:${string}`;
+export interface EffortLane {
+  key: EffortLaneKey;
+  kind: EffortLaneKind;
+  /** Squad da frente de engenharia dividida (null nas demais). */
+  squadId: string | null;
+  label: string;
+}
+
+export const squadLaneKey = (squadId: string): EffortLaneKey => `squad:${squadId}`;
+export const squadOfLane = (key: string): string | null => (key.startsWith("squad:") ? key.slice(6) : null);
+export const laneKind = (key: EffortLaneKey): EffortLaneKind => (squadOfLane(key) !== null ? "engineering" : (key as EffortLaneKind));
+/** Frente de permissão da faixa (Fernando: só editores). */
+export const laneTrack = (key: EffortLaneKey): EffortTrack | null => {
+  const kind = laneKind(key);
+  return kind === "fernando" ? null : kind;
+};
+/** Chave válida de faixa (anexos enviados pela interface). */
+export const isLaneKey = (value: string): value is EffortLaneKey =>
+  value === "design" || value === "engineering" || value === "fernando" || /^squad:.{1,64}$/.test(value);
+
+/** Squads de engenharia da iniciativa: os que cuidam das plataformas dela (ordem do organograma). */
+export function engineeringSquads(platformIds: readonly string[], squads: readonly Squad[]): Squad[] {
+  return squads.filter((s) => s.platformIds.some((p) => platformIds.includes(p)));
+}
+
+/** A engenharia é dividida por squad quando a iniciativa envolve 2+ squads. */
+export const splitsEngineering = (platformIds: readonly string[], squads: readonly Squad[]) => engineeringSquads(platformIds, squads).length >= 2;
+
+export function estimateOf(effort: InitiativeEffort, key: EffortLaneKey): EffortEstimate | null {
+  const squad = squadOfLane(key);
+  if (squad !== null) return effort.squads[squad] ?? null;
+  return effort[key as EffortLaneKind] ?? null;
+}
+
+export function evidenceOf(evidence: EffortEvidence, key: EffortLaneKey): EffortAttachment[] {
+  const squad = squadOfLane(key);
+  if (squad !== null) return evidence.squads[squad] ?? [];
+  return evidence[key as EffortLaneKind] ?? [];
+}
+
+/** Copia o esforço trocando a estimativa de uma faixa (null = sem estimativa). */
+export function withEstimate(effort: InitiativeEffort, key: EffortLaneKey, estimate: EffortEstimate | null): InitiativeEffort {
+  const squad = squadOfLane(key);
+  if (squad === null) return { ...effort, [key]: estimate };
+  const squads = { ...effort.squads };
+  if (estimate) squads[squad] = estimate;
+  else delete squads[squad];
+  return { ...effort, squads };
+}
+
+/** Copia a justificativa trocando os anexos de uma faixa. */
+export function withEvidence(evidence: EffortEvidence, key: EffortLaneKey, items: EffortAttachment[]): EffortEvidence {
+  const squad = squadOfLane(key);
+  if (squad === null) return { ...evidence, [key]: items };
+  const squads = { ...evidence.squads };
+  if (items.length) squads[squad] = items;
+  else delete squads[squad];
+  return { ...evidence, squads };
+}
+
+/** Chaves das faixas com estimativa. */
+export const estimateKeys = (effort: InitiativeEffort): EffortLaneKey[] =>
+  (["design", "engineering", ...Object.keys(effort.squads).map(squadLaneKey), "fernando"] as EffortLaneKey[]).filter((k) => !!estimateOf(effort, k));
+
+/** Nome da faixa (histórico e mensagens). */
+export function laneLabel(key: EffortLaneKey, squads: readonly Squad[]): string {
+  const squad = squadOfLane(key);
+  if (squad !== null) return `Engenharia · ${squads.find((s) => s.id === squad)?.name ?? "squad removido"}`;
+  return key === "fernando" ? FERNANDO_NAME : EFFORT_TRACK_LABEL[key as EffortTrack];
+}
+
+/** Chaves de todas as faixas com estimativa ou anexos (sem depender do organograma). */
+export function laneKeysWithData(effort: InitiativeEffort, evidence: EffortEvidence): EffortLaneKey[] {
+  const squadIds = [...new Set([...Object.keys(effort.squads), ...Object.keys(evidence.squads)])];
+  return ["design", "engineering", ...squadIds.map(squadLaneKey), "fernando"].filter(
+    (k) => !!estimateOf(effort, k as EffortLaneKey) || evidenceOf(evidence, k as EffortLaneKey).length > 0,
+  ) as EffortLaneKey[];
+}
+
+/** Todos os anexos da iniciativa (todas as faixas). */
+export const allEvidence = (evidence: EffortEvidence): EffortAttachment[] => [
+  ...evidence.design,
+  ...evidence.engineering,
+  ...Object.values(evidence.squads).flat(),
+  ...evidence.fernando,
+];
+
+export const fernandoActive = (effort: InitiativeEffort, evidence: EffortEvidence) =>
+  effort.fernandoEnabled || !!effort.fernando || evidence.fernando.length > 0;
+
+/**
+ * Faixas exibidas para a iniciativa: Design; Engenharia (única) ou uma por squad de engenharia
+ * (2+ squads) — a Engenharia única continua aparecendo se já tiver estimativa ou anexos; squads
+ * fora das plataformas (ou removidos) com dados também aparecem, para nada se perder; e o
+ * esforço de Fernando Rodrigues, quando habilitado.
+ */
+export function effortLanes(
+  i: { platformIds: readonly string[]; effort: InitiativeEffort; effortEvidence: EffortEvidence },
+  squads: readonly Squad[],
+): EffortLane[] {
+  const lanes: EffortLane[] = [{ key: "design", kind: "design", squadId: null, label: "Design" }];
+  const derived = engineeringSquads(i.platformIds, squads);
+  const split = derived.length >= 2;
+  const generalHasData = !!i.effort.engineering || i.effortEvidence.engineering.length > 0;
+  if (!split || generalHasData) lanes.push({ key: "engineering", kind: "engineering", squadId: null, label: split ? "Engenharia (sem squad)" : "Engenharia" });
+  const withData = [...new Set([...Object.keys(i.effort.squads), ...Object.keys(i.effortEvidence.squads)])];
+  const squadIds = [...(split ? derived.map((s) => s.id) : []), ...withData.filter((id) => !split || !derived.some((s) => s.id === id))];
+  for (const id of squadIds) {
+    const name = squads.find((s) => s.id === id)?.name ?? "squad removido";
+    lanes.push({ key: squadLaneKey(id), kind: "engineering", squadId: id, label: `Engenharia · ${name}` });
+  }
+  if (fernandoActive(i.effort, i.effortEvidence)) lanes.push({ key: "fernando", kind: "fernando", squadId: null, label: FERNANDO_NAME });
+  return lanes;
+}
+
+/** Colaborador Fernando Rodrigues no organograma (avatar da faixa), se cadastrado. */
+export function fernandoPerson(people: readonly Person[]): Person | undefined {
+  const norm = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+  return people.find((p) => norm(p.name) === norm(FERNANDO_NAME));
+}
+
+/* ------------------------------ Calendário ------------------------------ */
 
 const DAY = 86_400_000;
 const toUtc = (iso: string) => {
@@ -22,7 +159,8 @@ export const quarterStartDate = (q: Quarter) => toIso(Date.UTC(ROADMAP_YEAR, QUA
 export const quarterEndDate = (q: Quarter) => toIso(Date.UTC(ROADMAP_YEAR, QUARTERS.indexOf(q) * 3 + 3, 1));
 
 export interface PlacedEffort {
-  track: EffortTrack;
+  key: EffortLaneKey;
+  kind: EffortLaneKind;
   estimate: EffortEstimate;
   /** Início (inclusivo) e fim (exclusivo), AAAA-MM-DD. */
   start: string;
@@ -41,27 +179,30 @@ export interface EffortPlan {
 }
 
 /**
- * Posiciona as frentes no calendário. Automático: design no início do quarter e engenharia
- * logo após o design (ou no início do quarter, sem design). Frentes com data própria ficam
- * na data; sem quarter nem data, a frente não é posicionada.
+ * Posiciona as frentes no calendário. Automático: design e o esforço de Fernando Rodrigues no
+ * início do quarter; engenharia (única ou de cada squad) logo após o design (ou no início do
+ * quarter, sem design). Frentes com data própria ficam na data; sem quarter nem data, a frente
+ * não é posicionada.
  */
 export function planEffort(effort: InitiativeEffort, quarter: Quarter | null): EffortPlan {
   const anchor = quarter ? quarterStartDate(quarter) : null;
   const tracks: PlacedEffort[] = [];
   let designEnd: string | null = null;
-  for (const track of EFFORT_TRACKS) {
-    const estimate = effort[track];
+  const keys: EffortLaneKey[] = ["design", "engineering", ...Object.keys(effort.squads).map(squadLaneKey), "fernando"];
+  for (const key of keys) {
+    const estimate = estimateOf(effort, key);
     if (!estimate) continue;
+    const kind = laneKind(key);
     const start =
       estimate.startMode === "date" && estimate.startDate
         ? estimate.startDate
-        : track === "engineering" && estimate.startMode === "auto"
+        : kind === "engineering" && estimate.startMode === "auto"
           ? (designEnd ?? anchor)
           : anchor;
     if (!start) continue;
     const end = toIso(toUtc(start) + Math.round(estimate.weeks * 7) * DAY);
-    if (track === "design") designEnd = end;
-    tracks.push({ track, estimate, start, end });
+    if (key === "design") designEnd = end;
+    tracks.push({ key, kind, estimate, start, end });
   }
   const start = tracks.reduce<string | null>((acc, t) => (!acc || t.start < acc ? t.start : acc), null);
   const end = tracks.reduce<string | null>((acc, t) => (!acc || t.end > acc ? t.end : acc), null);
@@ -78,11 +219,11 @@ const number = (weeks: number) => String(weeks).replace(".", ",");
 export const formatWeeks = (weeks: number) => `${number(weeks)} ${weeks === 1 ? "semana" : "semanas"}`;
 export const formatWeeksShort = (weeks: number) => `${number(weeks)} sem`;
 
-export const hasEffort = (effort: InitiativeEffort) => !!(effort.design || effort.engineering);
+export const hasEffort = (effort: InitiativeEffort) => !!(effort.design || effort.engineering || effort.fernando || Object.keys(effort.squads).length);
 
 /** Como o início da frente é definido, em texto (histórico e resumo). */
-export function describeEffortStart(track: EffortTrack, estimate: EffortEstimate): string {
+export function describeEffortStart(kind: EffortLaneKind, estimate: EffortEstimate): string {
   if (estimate.startMode === "date" && estimate.startDate) return `em ${estimate.startDate.split("-").reverse().join("/")}`;
-  if (track === "engineering") return estimate.startMode === "parallel" ? "junto com o design" : "logo após o design";
+  if (kind === "engineering") return estimate.startMode === "parallel" ? "junto com o design" : "logo após o design";
   return "no início do quarter";
 }

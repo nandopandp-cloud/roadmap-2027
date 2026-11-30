@@ -2,7 +2,7 @@ import "server-only";
 import type { z } from "zod";
 import type { Viewer } from "@/lib/auth/session";
 import { ACCESS_LABEL, registeredAdmins } from "@/lib/domain/access";
-import { EFFORT_TRACKS } from "@/lib/domain/constants";
+import { estimateKeys, estimateOf, withEstimate } from "@/lib/domain/effort";
 import { applyMove, createsCycle, nextSquadOrder, orderIn } from "@/lib/domain/org";
 import { OWNER_TRACKS_2026 } from "@/lib/domain/roadmap-2026";
 import type { AccessLevel, Database, Person, PersonInput, Squad, SquadInput } from "@/lib/domain/types";
@@ -160,12 +160,12 @@ function detach(db: Database, id: string) {
  */
 function reassignEffortOwner(db: Database, from: string, to: string | null) {
   db.initiatives = db.initiatives.map((i) => {
-    const effort = { ...i.effort };
+    let effort = i.effort;
     let changed = false;
-    for (const track of EFFORT_TRACKS) {
-      const estimate = effort[track];
+    for (const key of estimateKeys(i.effort)) {
+      const estimate = estimateOf(effort, key);
       if (estimate?.ownerId === from) {
-        effort[track] = { ...estimate, ownerId: to };
+        effort = withEstimate(effort, key, { ...estimate, ownerId: to });
         changed = true;
       }
     }
